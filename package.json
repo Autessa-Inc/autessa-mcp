@@ -1,0 +1,31 @@
+{
+  "name": "autessa-mcp",
+  "private": true,
+  "type": "module",
+  "description": "Autessa Agent Tools MCP server and an MCP firewall proxy.",
+  "license": "Apache-2.0",
+  "workspaces": [
+    "packages/mcp-tools",
+    "packages/mcp-firewall"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm test && npm run build",
+    "vendor": "node scripts/vendor-autessa.mjs",
+    "vendor:check": "node scripts/vendor-autessa.mjs --check"
+  },
+  "overrides": {
+    "esbuild": "^0.28.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsup": "^8.5.1",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

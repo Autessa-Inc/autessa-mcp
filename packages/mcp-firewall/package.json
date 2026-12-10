@@ -1,0 +1,34 @@
+{
+  "name": "@autessa/mcp-firewall",
+  "version": "0.2.0",
+  "description": "MCP firewall proxy: wrap any MCP server and check every tool definition, call and result with the Autessa AI Application Firewall.",
+  "license": "Apache-2.0",
+  "author": "Autessa, Inc.",
+  "homepage": "https://docs.autessa.com",
+  "repository": { "type": "git", "url": "git+https://github.com/Autessa-Inc/autessa-mcp.git", "directory": "packages/mcp-firewall" },
+  "keywords": ["autessa", "mcp", "model-context-protocol", "guardrails", "llm-security", "tool-poisoning"],
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+      "require": { "types": "./dist/index.d.cts", "default": "./dist/index.cjs" }
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": { "autessa-mcp-firewall": "./dist/cli.js" },
+  "files": ["dist", "README.md", "LICENSE"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "prepack": "npm run build",
+    "build": "tsup",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@autessa/core": "^0.1.0",
+    "@autessa/firewall": "^0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}
