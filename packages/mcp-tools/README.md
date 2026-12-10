@@ -1,6 +1,6 @@
 # @autessa/mcp-tools
 
-> Private preview. Not yet released.
+> Early release (0.x): APIs may change before 1.0.
 
 For anyone who wants their AI assistant or agent to work with the data and actions they already keep in Autessa, without writing an integration. An MCP server that gives any MCP client (Claude Desktop, Claude Code, Cursor, VS Code, your own agent) the Autessa tools your key may run: search AutessaDB tables and Drive, read Drive files, send SMS and email, ask a person for approval, and your company's own tools. Opt in to talk to your deployed Autessa agents, to make synthetic data, and to let your assistant ask to pay with Agent Cards.
 

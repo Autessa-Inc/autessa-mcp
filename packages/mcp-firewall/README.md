@@ -1,6 +1,6 @@
 # @autessa/mcp-firewall
 
-> Private preview. Not yet released.
+> Early release (0.x): APIs may change before 1.0.
 
 **What the proxy checks.** It sits between an MCP client and one MCP server, so it sees tools and nothing else.
 
