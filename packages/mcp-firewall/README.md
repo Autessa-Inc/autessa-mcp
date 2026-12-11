@@ -38,18 +38,11 @@ Needs Node.js 20 or later. Tested with `@modelcontextprotocol/sdk` 1.32.2. The p
 
 **1. Install**
 
-Today, nothing is on npm yet, so build from a clone. The repos are private for now, so you need read access to them. Sign in first: `gh auth login`, then `gh auth setup-git`.
-
 ```bash
-git clone https://github.com/Autessa-Inc/autessa-mcp
-cd autessa-mcp
-npm ci
-npm run build
+npm install -g @autessa/mcp-firewall
 ```
 
-Wherever this page says `npx -y @autessa/mcp-firewall`, use `node /full/path/to/autessa-mcp/packages/mcp-firewall/dist/cli.js` for now.
-
-After release: `npm install -g @autessa/mcp-firewall`, or let `npx` fetch it on first run.
+Or skip the install: wherever this page says `npx -y @autessa/mcp-firewall`, `npx` fetches it on first run.
 
 **2. Set your key** (an Autessa API key allowed to use the firewall):
 

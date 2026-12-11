@@ -34,7 +34,7 @@ export { createVerdictLogger, type VerdictEvent, type VerdictLogOptions } from '
 export { stops, withheldToolNames } from '@autessa/firewall';
 
 export const PROXY_NAME = 'autessa-mcp-firewall';
-export const PROXY_VERSION = '0.2.0';
+export const PROXY_VERSION = '0.2.1';
 
 /** What to do with tools whose definitions the firewall blocks (preview). */
 export type ToolDefinitionMode = 'hide' | 'block' | 'flag';

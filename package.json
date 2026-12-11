@@ -12,9 +12,7 @@
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "vitest run",
-    "check": "npm run typecheck && npm test && npm run build",
-    "vendor": "node scripts/vendor-autessa.mjs",
-    "vendor:check": "node scripts/vendor-autessa.mjs --check"
+    "check": "npm run typecheck && npm test && npm run build"
   },
   "overrides": {
     "esbuild": "^0.28.1"

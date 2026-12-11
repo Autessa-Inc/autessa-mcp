@@ -20,7 +20,7 @@ import { AGENT_TOOLS, CARD_TOOLS, featureContext, SYNTH_TOOLS, type FeatureTool 
 export { AGENT_TOOLS, CARD_TOOLS, MCP_CHECK_WAIT_SECONDS, SYNTH_TOOLS, type FeatureTool } from './featureTools';
 
 export const SERVER_NAME = 'autessa-agent-tools';
-export const SERVER_VERSION = '0.1.0';
+export const SERVER_VERSION = '0.1.1';
 
 /**
  * Where tools come from:

@@ -8,18 +8,11 @@ For anyone who wants their AI assistant or agent to work with the data and actio
 
 **1. Install**
 
-Today, nothing is on npm yet, so build from a clone. The repos are private for now, so you need read access to them. Sign in first: `gh auth login`, then `gh auth setup-git`.
-
 ```bash
-git clone https://github.com/Autessa-Inc/autessa-mcp
-cd autessa-mcp
-npm ci
-npm run build
+npm install -g @autessa/mcp-tools
 ```
 
-Wherever this page says `npx -y @autessa/mcp-tools`, use `node /full/path/to/autessa-mcp/packages/mcp-tools/dist/cli.js` for now.
-
-After release: `npm install -g @autessa/mcp-tools`, or let `npx` fetch it on first run.
+Or skip the install: wherever this page says `npx -y @autessa/mcp-tools`, `npx` fetches it on first run.
 
 **2. Set your key.** Create an API key in Autessa (Settings → API keys) and allow it the tools you want to share.
 

@@ -2,7 +2,7 @@
 
 For anyone running MCP clients (Claude Code, Claude Desktop, Cursor, VS Code, your own agents): give them your Autessa tools, and stop a poisoned or hijacked MCP server from steering your model or leaking your data.
 
-> Early release (0.x): APIs may change before 1.0. Not on npm yet: install from GitHub as shown below.
+> Early release (0.x): APIs may change before 1.0.
 
 **Docs:** https://docs.autessa.com | **Get an API key:** https://builder.autessa.com/get-api-key | See your credits and limits in [Usage & limits](https://builder.autessa.com/company/usage).
 
@@ -19,18 +19,7 @@ Both work with any MCP client and any model.
 
 ## Quickstart
 
-**Install.** Today, nothing is on npm yet, so build from a clone. The repos are private for now, so you need read access to them. Sign in first: `gh auth login`, then `gh auth setup-git`.
-
-```bash
-git clone https://github.com/Autessa-Inc/autessa-mcp
-cd autessa-mcp
-npm ci
-npm run build
-```
-
-Wherever the steps below say `npx -y @autessa/mcp-tools` or `npx -y @autessa/mcp-firewall`, use
-`node "$PWD/packages/mcp-tools/dist/cli.js"` or `node "$PWD/packages/mcp-firewall/dist/cli.js"` for now.
-After release, the `npx` commands work as written.
+**Install.** Nothing to install for the `npx` commands below: `npx` fetches each package on first run. To install one globally instead: `npm install -g @autessa/mcp-tools` or `npm install -g @autessa/mcp-firewall`.
 
 **1. Get a key.** Create an API key in Autessa (Settings → API keys).
 
@@ -85,7 +74,7 @@ npm install
 npm run check   # typecheck, tests, build
 ```
 
-The packages declare `@autessa/core`, `@autessa/cards`, `@autessa/firewall`, `@autessa/agents` and `@autessa/synth` as `^0.1.0` ranges. Until those are on npm, `package-lock.json` resolves them to the packed builds in `vendor/*.tgz`, so `npm install` and `npm ci` work offline. After changing them in a sibling `autessa-js` checkout, run the local pack step: `npm run vendor` (or `npm run vendor -- <path-to-autessa-js>`). It builds and packs them into `vendor/` and re-pins the lockfile; `package.json` keeps the ranges. `vendor/SOURCE` records the autessa-js commit, and `npm run vendor:check` fails when `vendor/` differs from what autessa-js would pack now. When they are on npm, delete `vendor/` and run `npm install`.
+The packages declare `@autessa/core`, `@autessa/cards`, `@autessa/firewall`, `@autessa/agents` and `@autessa/synth` as `^0.1.0` ranges, and they come from npm.
 
 ## License
 

@@ -1,6 +1,7 @@
 {
   "name": "@autessa/mcp-tools",
-  "version": "0.1.0",
+  "version": "0.1.1",
+  "mcpName": "io.github.Autessa-Inc/mcp-tools",
   "description": "MCP server exposing your Autessa agent tools (search, Drive, messaging, approvals, Agent Cards and your own tools) over stdio or streamable HTTP.",
   "license": "Apache-2.0",
   "author": "Autessa, Inc.",

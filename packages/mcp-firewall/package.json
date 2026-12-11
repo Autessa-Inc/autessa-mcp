@@ -1,6 +1,7 @@
 {
   "name": "@autessa/mcp-firewall",
-  "version": "0.2.0",
+  "version": "0.2.1",
+  "mcpName": "io.github.Autessa-Inc/mcp-firewall",
   "description": "MCP firewall proxy: wrap any MCP server and check every tool definition, call and result with the Autessa AI Application Firewall.",
   "license": "Apache-2.0",
   "author": "Autessa, Inc.",

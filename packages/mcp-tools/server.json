@@ -1,0 +1,32 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Autessa-Inc/mcp-tools",
+  "title": "Autessa Agent Tools",
+  "description": "Your Autessa agent tools (search, Drive, messaging, approvals, Agent Cards) as an MCP server.",
+  "version": "0.1.1",
+  "websiteUrl": "https://docs.autessa.com",
+  "repository": {
+    "url": "https://github.com/Autessa-Inc/autessa-mcp",
+    "source": "github",
+    "subfolder": "packages/mcp-tools"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@autessa/mcp-tools",
+      "version": "0.1.1",
+      "runtimeHint": "npx",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "AUTESSA_API_KEY",
+          "description": "Your Autessa API key.",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

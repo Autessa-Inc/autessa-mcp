@@ -1,0 +1,46 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Autessa-Inc/mcp-firewall",
+  "title": "Autessa MCP Firewall",
+  "description": "Proxy that wraps any MCP server and checks tool definitions, calls and results with Autessa.",
+  "version": "0.2.1",
+  "websiteUrl": "https://docs.autessa.com",
+  "repository": {
+    "url": "https://github.com/Autessa-Inc/autessa-mcp",
+    "source": "github",
+    "subfolder": "packages/mcp-firewall"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@autessa/mcp-firewall",
+      "version": "0.2.1",
+      "runtimeHint": "npx",
+      "transport": { "type": "stdio" },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "--",
+          "description": "Separates the firewall options from the server to wrap."
+        },
+        {
+          "type": "positional",
+          "valueHint": "upstream_command",
+          "description": "The command (and its arguments) that starts the MCP server to wrap, for example npx -y @modelcontextprotocol/server-filesystem /data.",
+          "isRequired": true,
+          "isRepeated": true
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "AUTESSA_API_KEY",
+          "description": "Your Autessa API key, used to run the firewall checks.",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}
