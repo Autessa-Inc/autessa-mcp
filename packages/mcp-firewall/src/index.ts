@@ -36,7 +36,7 @@ export { stops, withheldToolNames } from '@autessa/firewall';
 export const PROXY_NAME = 'autessa-mcp-firewall';
 export const PROXY_VERSION = '0.2.1';
 
-/** What to do with tools whose definitions the firewall blocks (preview). */
+/** What to do with tools whose definitions the firewall blocks. */
 export type ToolDefinitionMode = 'hide' | 'block' | 'flag';
 
 /** Where the upstream MCP server is. */
@@ -50,7 +50,7 @@ export interface FirewallProxyOptions {
   /** A Firewall, an Autessa client, or client options. Defaults to env AUTESSA_API_KEY. */
   firewall?: Firewall | AutessaClient | AutessaClientOptions;
   policyName?: string;
-  /** Which detection layers run (preview). */
+  /** Which detection layers run. */
   profile?: FirewallProfile;
   /** The end user or caller, when known. */
   subjectId?: string;
@@ -255,7 +255,7 @@ function onToolListChanged(client: Client, listener: () => void): () => void {
 
 /**
  * Wraps an upstream MCP server with the Autessa firewall. Every tools/list is checked as
- * TOOL_DEFINITIONS (preview), every call as TOOL_CALL, and every result as TOOL_RESULT.
+ * TOOL_DEFINITIONS, every call as TOOL_CALL, and every result as TOOL_RESULT.
  *
  *   const proxy = await createFirewallProxy({ upstream: { command: 'npx', args: ['some-mcp-server'] } });
  *   await proxy.server.connect(new StdioServerTransport());

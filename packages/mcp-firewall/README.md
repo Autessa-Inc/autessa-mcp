@@ -1,12 +1,12 @@
 # @autessa/mcp-firewall
 
-> Early release (0.x): APIs may change before 1.0.
+Part of [autessa-mcp](https://github.com/Autessa-Inc/autessa-mcp), the official Autessa packages for the Model Context Protocol, connected to the Autessa enterprise AI agent platform. Needs an Autessa API key: see [the quickstart](https://github.com/Autessa-Inc/autessa-mcp#quickstart).
 
 **What the proxy checks.** It sits between an MCP client and one MCP server, so it sees tools and nothing else.
 
 | Point | Checked | When the policy stops it |
 |---|---|---|
-| `TOOL_DEFINITIONS` (preview) | Yes, on every `tools/list` | The unsafe tools are hidden (or the whole list fails, or they're only annotated: see [Tool definitions](#tool-definitions-preview)) |
+| `TOOL_DEFINITIONS` | Yes, on every `tools/list` | The unsafe tools are hidden (or the whole list fails, or they're only annotated: see [Tool definitions](#tool-definitions)) |
 | `TOOL_CALL` | Yes, every call | The call never reaches the server |
 | `TOOL_RESULT` | Yes, every result (`content` and `structuredContent`) | The result is withheld |
 | `USER_INPUT` | **No.** The proxy never sees the person's messages | |
@@ -30,7 +30,7 @@ For anyone connecting MCP servers they don't fully control to Claude Code, Claud
 
 Needs Node.js 20 or later. Tested with `@modelcontextprotocol/sdk` 1.32.2. The proxy sits between your MCP client and the server and checks three things:
 
-- **Tool definitions** (preview): every time the client lists tools, the firewall looks for poisoned descriptions, hidden instructions, excessive permissions, and definitions that changed since it first saw them. Unsafe tools are hidden.
+- **Tool definitions**: every time the client lists tools, the firewall looks for poisoned descriptions, hidden instructions, excessive permissions, and definitions that changed since it first saw them. Unsafe tools are hidden.
 - **Tool calls:** each call is checked before it reaches the server. Blocked calls never run.
 - **Tool results:** each result is checked before your model sees it, both its `content` and its `structuredContent`. Blocked results are withheld.
 
@@ -137,7 +137,7 @@ autessa-mcp-firewall [options] --upstream-url <url>     # wrap a remote (HTTP) s
 | Option | What it does |
 |---|---|
 | `--policy <name>` | The firewall policy to apply. Default: your company's default policy. |
-| `--profile fast\|balanced\|thorough` | Which detection layers run (preview). |
+| `--profile fast\|balanced\|thorough` | Which detection layers run. |
 | `--on-tool-definitions hide\|block\|flag` | What to do with unsafe tool definitions. Default `hide`. |
 | `--fail-open` | If a check can't run (the firewall is unreachable, errors or times out), let traffic through. Default: block. |
 | `--timeout <ms>` | Longest one check may take, retries included. Default: the client's own timeout (30 s per attempt). Running out of time counts as a failed check. |
@@ -149,7 +149,7 @@ autessa-mcp-firewall [options] --upstream-url <url>     # wrap a remote (HTTP) s
 | `--log-verdicts [stderr\|<file>]` | Log every verdict as one JSON line: time, phase, server, tool, action, `enforced`, reasons, finding kinds, withheld tools and event id. Goes to stderr (the default; stdout is the MCP channel) or is appended to a file. Off by default. Env: `AUTESSA_MCP_LOG_VERDICTS`. |
 | `--log-payloads` | Also log tool arguments and results. Off by default, because they can hold personal data. Env: `AUTESSA_MCP_LOG_PAYLOADS=1`. |
 
-### Tool definitions (preview)
+### Tool definitions
 
 On every upstream `tools/list` the proxy sends all definitions (name, description, input schema, server name) to the firewall's `TOOL_DEFINITIONS` check. Findings have a `kind`: `TOOL_POISONING`, `DEFINITION_CHANGED`, `HIDDEN_INSTRUCTIONS` or `EXCESSIVE_PERMISSION`. The firewall remembers each definition per (server, name) the first time it sees it, so a server that quietly changes a tool later is caught.
 

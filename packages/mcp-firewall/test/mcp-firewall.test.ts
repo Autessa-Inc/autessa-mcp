@@ -93,7 +93,7 @@ async function setup(opts: Partial<FirewallProxyOptions> = {}, routes = firewall
 
 const text = (r: any) => r.content[0].text as string;
 
-describe('tool definitions (preview)', () => {
+describe('tool definitions', () => {
   it('hides tools the firewall blocks, sending every definition with the upstream server name', async () => {
     const { client, proxy, mock } = await setup();
     const { tools } = await client.listTools();
