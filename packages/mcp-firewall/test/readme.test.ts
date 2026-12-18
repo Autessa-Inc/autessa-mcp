@@ -6,7 +6,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createFirewallProxy } from '../src/index';
-import { mockFetch, TEST_KEY, type Call } from '../../mcp-tools/test/mockFetch';
+import { mockFetch, TEST_KEY, type Call } from './firewallFetch';
 
 /*
  * The README's "What the proxy checks" table must match what the proxy really inspects. The

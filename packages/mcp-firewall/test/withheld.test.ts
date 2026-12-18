@@ -4,7 +4,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createFirewallProxy, TOOL_WITHHELD_VERDICT, type FirewallProxyOptions, type VerdictEvent } from '../src/index';
-import { mockFetch, TEST_KEY, type Call } from '../../mcp-tools/test/mockFetch';
+import { mockFetch, TEST_KEY, type Call } from './firewallFetch';
 
 // A tool withheld at TOOL_DEFINITIONS can't be called later in the same session. The proxy
 // refuses the call itself (no TOOL_CALL check) and reports it like a BLOCK, reason TOOL_WITHHELD.
@@ -70,10 +70,7 @@ describe('withheld tools (TOOL_WITHHELD)', () => {
     expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['get_weather']);
     const r = await client.callTool({ name: 'read_notes', arguments: { q: 'x' } });
     expect(r.isError).toBe(true);
-    expect(text(r)).toBe(
-      'The tool "read_notes" was withheld by the Autessa firewall because its definition looked unsafe. Reason: TOOL_WITHHELD. ' +
-        "A company admin can review it in the firewall's tool definitions.",
-    );
+    expect(text(r)).toBe("This can't be done.");
     expect(up.calls).toEqual([]);
     expect(phases()).toEqual(['TOOL_DEFINITIONS']);
     const refused = events.find((e) => e.phase === 'TOOL_CALL')!;
@@ -109,7 +106,7 @@ describe('withheld tools (TOOL_WITHHELD)', () => {
     await client.listTools();
     // Not in the latest listing, so its definition wasn't re-checked: still refused, even with failOpen.
     const r = await client.callTool({ name: 'read_notes', arguments: {} });
-    expect(text(r)).toMatch(/Reason: TOOL_WITHHELD\./);
+    expect(r.isError).toBe(true);
     expect(up.calls).toEqual([]);
     expect(phases()).toEqual(['TOOL_DEFINITIONS', 'TOOL_DEFINITIONS']);
   });

@@ -1,6 +1,6 @@
 {
   "name": "@autessa/mcp-tools",
-  "version": "0.1.1",
+  "version": "0.3.0",
   "mcpName": "io.github.Autessa-Inc/mcp-tools",
   "description": "MCP server exposing your Autessa agent tools (search, Drive, messaging, approvals, Agent Cards and your own tools) over stdio or streamable HTTP.",
   "license": "Apache-2.0",
@@ -52,10 +52,10 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@autessa/agents": "^0.1.0",
-    "@autessa/cards": "^0.1.0",
-    "@autessa/core": "^0.1.0",
-    "@autessa/synth": "^0.1.0",
+    "@autessa/agents": "^0.2.1",
+    "@autessa/cards": "^0.2.1",
+    "@autessa/core": "^0.2.1",
+    "@autessa/synth": "^0.2.1",
     "@modelcontextprotocol/sdk": "^1.32.2"
   }
 }

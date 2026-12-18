@@ -12,8 +12,12 @@ Usage:
 Options:
   --policy <name>                 firewall policy to apply
   --profile fast|balanced|thorough
-  --on-tool-definitions hide|block|flag   (default hide)
-  --fail-open                     let traffic through if a check can't run (default: block)
+  --session-id <id>               your own id for this conversation, at least 8 bytes (default: a random one per
+                                  run). Not for --transport http: there each MCP session is its own conversation
+  --subject-id <id>               your id for the person using this proxy. Approvals need it. With --transport http
+                                  it applies to every client, so run one proxy per person
+  --on-tool-definitions hide|block   leave withheld tools out of the list, or fail the whole list (default hide)
+  --fail-open                     let traffic through if Autessa can't be reached or fails (default: block)
   --timeout <ms>                  longest one check may take, retries included (default: 30 s per attempt)
   --upstream-name <name>          name used to pin tool definitions (default: the server's name)
   --transport stdio|http          how your MCP client connects to this proxy (default stdio)
@@ -57,6 +61,8 @@ async function main(): Promise<void> {
     options: {
       policy: { type: 'string' },
       profile: { type: 'string' },
+      'session-id': { type: 'string' },
+      'subject-id': { type: 'string' },
       'on-tool-definitions': { type: 'string', default: 'hide' },
       'fail-open': { type: 'boolean', default: false },
       timeout: { type: 'string' },
@@ -78,9 +84,13 @@ async function main(): Promise<void> {
   }
   if (!process.env['AUTESSA_API_KEY']) throw new Error('AUTESSA_API_KEY is not set.');
   const mode = values['on-tool-definitions'] as ToolDefinitionMode;
-  if (!['hide', 'block', 'flag'].includes(mode)) throw new Error('--on-tool-definitions must be hide, block or flag.');
+  if (!['hide', 'block'].includes(mode)) throw new Error('--on-tool-definitions must be hide or block.');
   if (values.profile && !['fast', 'balanced', 'thorough'].includes(values.profile)) {
     throw new Error('--profile must be fast, balanced or thorough.');
+  }
+  const sessionId = values['session-id'];
+  if (sessionId !== undefined && values.transport === 'http') {
+    throw new Error("--session-id can't be used with --transport http: each MCP session is its own conversation there.");
   }
   const timeout = values.timeout !== undefined ? Number(values.timeout) : undefined;
   if (timeout !== undefined && !(Number.isFinite(timeout) && timeout > 0)) throw new Error('--timeout must be a number of milliseconds.');
@@ -99,6 +109,7 @@ async function main(): Promise<void> {
     ...(timeout !== undefined ? { timeout } : {}),
     ...(logTo ? { onVerdict: createVerdictLogger({ destination: logTo, includePayloads: logPayloads }) } : {}),
     ...(values.policy ? { policyName: values.policy } : {}),
+    ...(values['subject-id'] ? { subjectId: values['subject-id'] } : {}),
     ...(values.profile ? { profile: values.profile as FirewallProfile } : {}),
   };
 
@@ -113,7 +124,7 @@ async function main(): Promise<void> {
     process.stderr.write(`autessa-mcp-firewall listening on http://${values.host}:${port}/mcp${authKey ? ' (bearer key required)' : ''}\n`);
     return;
   }
-  const proxy = await createFirewallProxy(opts);
+  const proxy = await createFirewallProxy({ ...opts, ...(sessionId !== undefined ? { sessionId } : {}) });
   await proxy.server.connect(new StdioServerTransport());
   process.stderr.write('autessa-mcp-firewall running on stdio\n');
 }

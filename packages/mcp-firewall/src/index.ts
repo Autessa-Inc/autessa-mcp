@@ -25,19 +25,37 @@ import {
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
-import { AuthError, BudgetError, NotFoundError, PermissionError, ValidationError, type AutessaClient, type AutessaClientOptions } from '@autessa/core';
-import { Firewall, safeReplyOf, stops, withheldToolNames, type FirewallProfile, type InspectOptions, type InspectResponse } from '@autessa/firewall';
+import { AutessaError, type AutessaClient, type AutessaClientOptions } from '@autessa/core';
+import {
+  checkConversationId,
+  decide,
+  failModeApplies,
+  Firewall,
+  isSignedSessionId,
+  withheldToolNames,
+  type FirewallProfile,
+  type FirewallSessionOptions,
+  type InspectRequest,
+  type InspectResponse,
+} from '@autessa/firewall';
 import type { VerdictEvent } from './verdict';
 
 export { createVerdictLogger, type VerdictEvent, type VerdictLogOptions } from './verdict';
 /** Re-exported from `@autessa/firewall`, so the verdict helpers are the same functions everywhere. */
-export { stops, withheldToolNames } from '@autessa/firewall';
+export { decide, stops, withheldToolNames } from '@autessa/firewall';
 
 export const PROXY_NAME = 'autessa-mcp-firewall';
-export const PROXY_VERSION = '0.2.1';
+export const PROXY_VERSION = '0.3.0';
 
-/** What to do with tools whose definitions the firewall blocks. */
-export type ToolDefinitionMode = 'hide' | 'block' | 'flag';
+/** What to do when the firewall withholds tools: leave them out of the list, or fail the whole list. */
+export type ToolDefinitionMode = 'hide' | 'block';
+
+/**
+ * What you know about a tool: it needs a verified person (`toolGated`), it returns sensitive records
+ * (`toolDisclosure: { sensitive: true }`), or its kind (`toolType`, for example `SEND_EMAIL`). These can only add
+ * protection: when the policy has a setting for the tool, the policy's is used.
+ */
+export type ToolSettings = Pick<InspectRequest, 'toolGated' | 'toolDisclosure' | 'toolType'>;
 
 /** Where the upstream MCP server is. */
 export type UpstreamSpec =
@@ -49,17 +67,21 @@ export interface FirewallProxyOptions {
   upstream: UpstreamSpec;
   /** A Firewall, an Autessa client, or client options. Defaults to env AUTESSA_API_KEY. */
   firewall?: Firewall | AutessaClient | AutessaClientOptions;
+  /** How conversation ids are signed (`secret`, `environment`). Not used when `firewall` is a `Firewall`: give it there. */
+  sessions?: FirewallSessionOptions;
   policyName?: string;
   /** Which detection layers run. */
   profile?: FirewallProfile;
-  /** The end user or caller, when known. */
+  /** Your id for the signed-in person, from your own sign-in. Approvals need it. */
   subjectId?: string;
+  /** Settings per tool, by tool name. Sent with the tool's calls and results. */
+  toolSettings?: Record<string, ToolSettings>;
   /** Tool-definition handling on every tools/list. Default `hide`. */
   onToolDefinitions?: ToolDefinitionMode;
   /**
-   * If a check can't run (the firewall is unreachable, errors or times out), let traffic through. Default false:
-   * the tools are withheld, the call is refused, or the result is withheld. Fail-closed also refuses a call to a
-   * tool whose definition has never been checked.
+   * If Autessa can't be reached, times out, is overloaded or fails, let traffic through. Default false: the tools are
+   * withheld, the call is refused, or the result is withheld. Any other failed check (a refused key or session id, an
+   * answer that isn't a verdict) stops the step whatever this says.
    */
   failOpen?: boolean;
   /**
@@ -67,7 +89,10 @@ export interface FirewallProxyOptions {
    * (30 s per attempt). A check that runs out of time counts as a failure (see `failOpen`).
    */
   timeout?: number;
-  /** Conversation id for firewall checks. Default: a random UUID per proxy session. */
+  /**
+   * Your own conversation id, from your server's records. Default: a random UUID for this proxy's life. A placeholder
+   * such as `demo`, and an id under 8 or over 1,024 bytes, throws.
+   */
   sessionId?: string;
   /**
    * Called with every verdict, for logging. Never receives your key. `createVerdictLogger()` gives a ready
@@ -81,6 +106,7 @@ export interface FirewallProxy {
   server: Server;
   /** The connected upstream client. */
   upstream: Client;
+  /** The conversation id of every check. */
   sessionId: string;
   /**
    * Tools withheld in this session: hidden from tools/list and refused (reason `TOOL_WITHHELD`) if called. A tool
@@ -91,9 +117,9 @@ export interface FirewallProxy {
   close(): Promise<void>;
 }
 
-function toFirewall(f: FirewallProxyOptions['firewall']): Firewall {
-  if (f instanceof Firewall) return f;
-  return new Firewall(f as AutessaClient | AutessaClientOptions | undefined);
+function toFirewall(options: Pick<FirewallProxyOptions, 'firewall' | 'sessions'>): Firewall {
+  const f = options.firewall;
+  return f instanceof Firewall ? f : new Firewall(f, options.sessions ? { sessions: options.sessions } : {});
 }
 
 /** Opens a client connection to the upstream server. */
@@ -128,16 +154,14 @@ function reasonsText(v: InspectResponse | undefined): string {
 }
 
 /**
- * Why a check failed, when retrying won't help: the key is wrong or may not use the firewall, the policy
- * doesn't exist, the request was refused, or the budget is spent. Undefined for failures that may pass on
- * a retry (the firewall unreachable, a timeout, rate limiting or a server error).
+ * Why a check failed, when retrying won't help: for example the key is wrong or may not use the firewall, the policy
+ * doesn't exist, the session id was refused, or the answer wasn't a verdict. Undefined for failures that may pass on
+ * a retry (Autessa unreachable, a timeout, rate limiting or a server error).
  */
 export function permanentFailure(err: unknown): string | undefined {
-  const permanent = [AuthError, PermissionError, NotFoundError, ValidationError, BudgetError].some((E) => err instanceof E);
-  if (!permanent) return undefined;
-  const e = err as Error & { hint?: string; requestId?: string };
-  const msg = e.message.trim().replace(/\.?$/, '.');
-  return `${msg}${e.hint ? ` ${e.hint}` : ''}${e.requestId ? ` (request id ${e.requestId})` : ''}`;
+  if (!(err instanceof AutessaError) || failModeApplies(err)) return undefined;
+  const msg = err.message.trim().replace(/\.?$/, '.');
+  return `${msg}${err.hint ? ` ${err.hint}` : ''}${err.requestId ? ` (request id ${err.requestId})` : ''}`;
 }
 
 /** `prefix`, then what is wrong (a permanent failure) or `transient` (for one that may pass on a retry). */
@@ -146,24 +170,12 @@ function failureText(err: unknown, prefix: string, transient: string): string {
   return why ? `${prefix}: ${why}` : `${prefix}.${transient ? ` ${transient}` : ''}`;
 }
 
+/**
+ * A tool result with only a text. `isError` is needed: MCP clients give the model an error's text, and refuse a
+ * result without `structuredContent` from a tool that declares an `outputSchema` unless it is an error.
+ */
 function errorText(text: string): CallToolResult {
   return { content: [{ type: 'text', text }], isError: true };
-}
-
-const REVIEW = "A company admin can review it in the firewall's tool definitions.";
-
-/**
- * What the client gets when a tool call or its result is stopped under duress: the same answer an Autessa agent gives. It says
- * nothing about why, so the person (and whoever may be pressuring them) can't tell the tool was stopped on purpose.
- */
-export const DURESS_REPLY = "That isn't available right now.";
-
-/**
- * The person used their duress word and the policy enforces: the tool must not run. Checked here rather than
- * through `stops()`, so the proxy stops the tool whatever version of `@autessa/firewall` is installed.
- */
-function isEnforcedDuress(v: InspectResponse): boolean {
-  return v.action === 'DURESS' && v.enforced !== false;
 }
 
 /**
@@ -175,6 +187,8 @@ export const TOOL_WITHHELD_VERDICT: InspectResponse = Object.freeze({
   enforced: true,
   reasons: ['TOOL_WITHHELD'],
 }) as InspectResponse;
+/** The text for a step that stopped without one. */
+const blockedText = (phase: 'TOOL_CALL' | 'TOOL_RESULT'): string => decide({ action: 'BLOCK' }, { phase }).toolResult!;
 
 /**
  * What the TOOL_RESULT check reads. A result can carry `structuredContent` and `content` side by side, and
@@ -261,24 +275,31 @@ function onToolListChanged(client: Client, listener: () => void): () => void {
  *   await proxy.server.connect(new StdioServerTransport());
  */
 export async function createFirewallProxy(options: FirewallProxyOptions): Promise<FirewallProxy> {
-  const firewall = toFirewall(options.firewall);
-  const { client: upstream, name: upstreamName, owned } = await connectUpstream(options.upstream);
+  const firewall = toFirewall(options);
   const sessionId = options.sessionId ?? randomUUID();
+  if (!isSignedSessionId(sessionId)) checkConversationId(sessionId);
+  const { client: upstream, name: upstreamName, owned } = await connectUpstream(options.upstream);
   const mode = options.onToolDefinitions ?? 'hide';
   const failOpen = options.failOpen ?? false;
   const hidden = new Set<string>();
   /** The `outputSchema` of each listed tool that declares one: its results must keep fitting it. */
   const outputSchemas = new Map<string, Record<string, unknown>>();
-  /** Tools whose current definitions the firewall has checked (in the latest listing). */
-  const checked = new Set<string>();
+  /** Tools that may be called: the latest check of their definitions was made, or failed and `failOpen` applied. */
+  const callable = new Set<string>();
   /** Why the latest tool-definitions check failed, until one succeeds. */
   let definitionsError: unknown;
-  const signal = (): InspectOptions => (options.timeout ? { signal: AbortSignal.timeout(options.timeout) } : {});
   const common = {
     ...(options.policyName ? { policyName: options.policyName } : {}),
     ...(options.profile ? { profile: options.profile } : {}),
     ...(options.subjectId ? { subjectId: options.subjectId } : {}),
+    sessionId,
   };
+  const check = (fields: Omit<InspectRequest, 'sessionId'>): Promise<InspectResponse> => {
+    const req = { ...common, ...fields };
+    return firewall.inspect(req, options.timeout ? { signal: AbortSignal.timeout(options.timeout) } : {});
+  };
+  const aboutTool = (toolName: string) => ({ ...options.toolSettings?.[toolName], toolName, toolServer: upstreamName });
+  const passesUnchecked = (err: unknown): boolean => failOpen && failModeApplies(err);
   const onVerdict = options.onVerdict;
   const report = (event: VerdictEvent): void => {
     try {
@@ -315,11 +336,17 @@ export async function createFirewallProxy(options: FirewallProxyOptions): Promis
     }));
     let verdict: InspectResponse;
     try {
-      verdict = await firewall.checkToolDefinitions(sessionId, defs, { ...common, ...signal() });
+      verdict = await check({ phase: 'TOOL_DEFINITIONS', tools: defs });
     } catch (err) {
       definitionsError = err;
       report({ phase: 'TOOL_DEFINITIONS', error: err });
-      if (failOpen) return listed;
+      screened = false;
+      const open = passesUnchecked(err);
+      for (const t of tools) {
+        if (open) callable.add(t.name);
+        else callable.delete(t.name);
+      }
+      if (open) return { ...listed, tools: tools.filter((t) => !hidden.has(t.name)) };
       throw new McpError(
         ErrorCode.InternalError,
         failureText(err, 'The Autessa firewall could not check this server\'s tools, so they are withheld', 'Try again shortly.'),
@@ -327,37 +354,29 @@ export async function createFirewallProxy(options: FirewallProxyOptions): Promis
     }
     definitionsError = undefined;
 
-    // Monitor mode (enforced: false) withholds nothing: the tools are shown, annotated in flag style.
-    const blocked = withheldToolNames(verdict, defs);
-    report({ phase: 'TOOL_DEFINITIONS', verdict, withheld: mode === 'flag' ? [] : [...blocked] });
-    if (!params?.cursor) checked.clear();
+    const withheld = withheldToolNames(verdict, defs);
+    report({ phase: 'TOOL_DEFINITIONS', verdict, withheld: [...withheld] });
+    if (!params?.cursor) callable.clear();
     // Withheld tools are remembered for the session: a tool is forgotten only when this check was sent its
     // definition and let it through (as the server does). A later page adds to what earlier pages withheld.
     for (const t of tools) {
-      checked.add(t.name);
+      callable.add(t.name);
       hidden.delete(t.name);
     }
+    for (const n of withheld) hidden.add(n);
     screened = true;
-    if (mode === 'flag' || blocked.size === 0) {
-      const flagged = new Map<string, unknown[]>();
-      for (const f of verdict.findings ?? []) if (f.toolName) flagged.set(f.toolName, [...(flagged.get(f.toolName) ?? []), f]);
-      return {
-        ...listed,
-        tools: tools.map((t): Tool =>
-          flagged.has(t.name) || blocked.has(t.name)
-            ? { ...t, _meta: { ...(t._meta ?? {}), 'autessa/firewall': { action: verdict.action, findings: flagged.get(t.name) ?? [] } } }
-            : t,
-        ),
-      };
-    }
-    for (const n of blocked) hidden.add(n);
-    if (mode === 'block') {
+    if (mode === 'block' && withheld.size > 0) {
       throw new McpError(
         ErrorCode.InvalidRequest,
-        `The Autessa firewall blocked this server's tools: ${[...blocked].join(', ')}.${reasonsText(verdict)}`,
+        `The Autessa firewall blocked this server's tools: ${[...withheld].join(', ')}.${reasonsText(verdict)}`,
       );
     }
-    return { ...listed, tools: tools.filter((t) => !blocked.has(t.name)) };
+    // A tool that stays but has findings (a flag, or monitor mode) carries them in its _meta.
+    const annotated = (t: Tool): Tool => {
+      const findings = (verdict.findings ?? []).filter((f) => f.toolName === t.name);
+      return findings.length ? { ...t, _meta: { ...t._meta, 'autessa/firewall': { action: verdict.action, findings } } } : t;
+    };
+    return { ...listed, tools: tools.filter((t) => !withheld.has(t.name)).map(annotated) };
   };
 
   /** A client can call a tool it never listed: every page is checked first, so a withheld tool is never run. */
@@ -375,7 +394,7 @@ export async function createFirewallProxy(options: FirewallProxyOptions): Promis
   let rescreen: Promise<void> | undefined;
   const offToolListChanged = onToolListChanged(upstream, () => {
     screened = false;
-    checked.clear();
+    callable.clear();
     rescreen = screenAll()
       .catch(() => {
         // `block` mode has named what it stopped; an unreachable firewall is retried on the next list or call.
@@ -400,11 +419,9 @@ export async function createFirewallProxy(options: FirewallProxyOptions): Promis
     if (hidden.has(toolName)) {
       // Refused here, without a TOOL_CALL check, and reported the way a BLOCK is.
       report({ phase: 'TOOL_CALL', toolName, verdict: TOOL_WITHHELD_VERDICT, payload: args });
-      return errorText(
-        `The tool "${toolName}" was withheld by the Autessa firewall because its definition looked unsafe.${reasonsText(TOOL_WITHHELD_VERDICT)} ${REVIEW}`,
-      );
+      return errorText(blockedText('TOOL_CALL'));
     }
-    if (!failOpen && !checked.has(toolName)) {
+    if (!callable.has(toolName)) {
       const why = definitionsError === undefined ? undefined : permanentFailure(definitionsError);
       return errorText(
         why
@@ -414,45 +431,31 @@ export async function createFirewallProxy(options: FirewallProxyOptions): Promis
     }
 
     try {
-      const v = await firewall.checkToolCall(sessionId, toolName, args, { ...common, ...signal() });
+      const v = await check({ phase: 'TOOL_CALL', ...aboutTool(toolName), args });
       report({ phase: 'TOOL_CALL', toolName, verdict: v, payload: args });
-      // Duress: the tool doesn't run, and the result is an ordinary one with no code or reason, so nothing the
-      // client or the person sees reveals it. Checked before `stops()` so a policy's safeReply can't replace it.
-      if (isEnforcedDuress(v)) return { content: [{ type: 'text', text: DURESS_REPLY }] };
-      if (stops(v)) {
-        if (v.action === 'CHALLENGE') {
-          const prompt = v.challenge?.prompt ? ` ${v.challenge.prompt}` : '';
-          return errorText(`The Autessa firewall needs the user to verify before "${toolName}" can run.${prompt}`);
-        }
-        if (v.action === 'REQUIRE_APPROVAL') {
-          return errorText(`"${toolName}" needs a person's approval before it can run.${reasonsText(v)}`);
-        }
-        // The policy's own reply, when it sends one, wins over the built-in message.
-        return errorText(safeReplyOf(v, `The Autessa firewall blocked this call to "${toolName}".${reasonsText(v)}`));
-      }
+      // Approval can wait: the client can make the same call again in this conversation. The proxy can't ask the
+      // person to verify, so that counts as a block.
+      const d = decide(v, { canApprove: true });
+      if (!d.proceed) return errorText(d.toolResult ?? blockedText('TOOL_CALL'));
     } catch (err) {
       report({ phase: 'TOOL_CALL', toolName, error: err });
-      if (!failOpen) return errorText(failureText(err, `The Autessa firewall could not check this call, so "${toolName}" did not run`, 'Try again shortly.'));
+      if (!passesUnchecked(err)) return errorText(failureText(err, `The Autessa firewall could not check this call, so "${toolName}" did not run`, 'Try again shortly.'));
     }
 
     const result = (await upstream.callTool(req.params)) as CallToolResult;
 
     try {
       const payload = resultPayload(result);
-      const v = await firewall.checkToolResult(sessionId, toolName, payload as never, { ...common, ...signal() });
+      const v = await check({ phase: 'TOOL_RESULT', ...aboutTool(toolName), result: payload as never });
       report({ phase: 'TOOL_RESULT', toolName, verdict: v, payload });
-      // Duress: the result is withheld and the client gets the same ordinary reply as at a tool call.
-      if (isEnforcedDuress(v)) return { content: [{ type: 'text', text: DURESS_REPLY }] };
-      // Every stopping action (BLOCK, CHALLENGE, REQUIRE_APPROVAL) withholds the result; monitor mode withholds nothing.
-      if (stops(v)) {
-        return errorText(safeReplyOf(v, `The result of "${toolName}" was withheld by the Autessa firewall.${reasonsText(v)}`));
-      }
+      const d = decide(v);
+      if (!d.proceed) return errorText(d.toolResult ?? blockedText('TOOL_RESULT'));
       // A result that may go on, but with personal data or secrets masked: the client gets the masked version.
       const masked = redactedResult(result, v, outputSchemas.get(toolName));
       if (masked) return masked;
     } catch (err) {
       report({ phase: 'TOOL_RESULT', toolName, error: err });
-      if (!failOpen) return errorText(failureText(err, `The Autessa firewall could not check the result of "${toolName}", so it was withheld`, ''));
+      if (!passesUnchecked(err)) return errorText(failureText(err, `The Autessa firewall could not check the result of "${toolName}", so it was withheld`, ''));
     }
     return result;
   });
@@ -578,8 +581,8 @@ export function originCheck(extra: ReadonlyArray<string> = []): (origin: string 
 }
 
 /**
- * Serves the proxy over streamable HTTP. Each MCP session gets its own firewall session id;
- * all sessions share one upstream connection.
+ * Serves the proxy over streamable HTTP. Each MCP session is its own conversation: its MCP session id is the
+ * conversation id. All sessions share one upstream connection, and one `subjectId` when you set it.
  *
  * With `authKey`, every request needs `Authorization: Bearer <authKey>` (401 otherwise). Without one, the
  * proxy only starts on a loopback host: anyone who could reach it on a network address could use your
@@ -595,6 +598,7 @@ export async function startHttpProxy(options: HttpProxyOptions): Promise<{ http:
   if (!authKey && !isLoopbackHost(bindHost)) {
     throw new Error(`Refusing to serve HTTP on ${bindHost} without an auth key: anyone who can reach it could use your Autessa key and the wrapped server's tools. Set ${AUTH_KEY_ENV} (or pass --auth-key), or listen on 127.0.0.1.`);
   }
+  const firewall = toFirewall(options);
   const up = await connectUpstream(options.upstream);
   const path = options.path ?? '/mcp';
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; proxy: FirewallProxy }>();
@@ -631,9 +635,10 @@ export async function startHttpProxy(options: HttpProxyOptions): Promise<{ http:
       if (req.method !== 'POST') return send(res, 400, 'No valid session. Start with an initialize request.');
       const body = await readJson(req);
       if (!isInitializeRequest(body)) return send(res, 400, 'No valid session. Start with an initialize request.');
-      const proxy = await createFirewallProxy({ ...rest, upstream: { client: up.client, name: up.name } });
+      const sessionId = randomUUID();
+      const proxy = await createFirewallProxy({ ...rest, firewall, sessionId, upstream: { client: up.client, name: up.name } });
       const transport = new StreamableHTTPServerTransport({
-        sessionIdGenerator: () => randomUUID(),
+        sessionIdGenerator: () => sessionId,
         onsessioninitialized: (id) => void sessions.set(id, { transport, proxy }),
       });
       transport.onclose = () => {

@@ -6,7 +6,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { AddressInfo } from 'node:net';
 import { originCheck, startHttpProxy } from '../src/index';
-import { mockFetch, TEST_KEY } from '../../mcp-tools/test/mockFetch';
+import { mockFetch, TEST_KEY } from './firewallFetch';
 
 // The HTTP transport checks the Origin header (DNS-rebinding protection, per the MCP transport
 // spec). No Origin (non-browser clients) and localhost origins are allowed; other origins only when listed.

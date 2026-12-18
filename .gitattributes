@@ -1,0 +1,3 @@
+# The shared firewall cases are private: they never leave this repo.
+packages/mcp-firewall/test/scenarios export-ignore
+packages/mcp-firewall/test/scenarios.test.ts export-ignore

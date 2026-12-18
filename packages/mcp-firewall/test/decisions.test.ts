@@ -4,20 +4,16 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createFirewallProxy, type ToolDefinitionMode } from '../src/index';
-import { mockFetch, TEST_KEY, type Call } from '../../mcp-tools/test/mockFetch';
+import { mockFetch, TEST_KEY, type Call } from './firewallFetch';
 
 /*
- * T0 baseline (AAF fix plan). Records today's behaviour, including known defects. A PR that changes a row lists it
- * and names the plan item that meant to change it.
- *
- * Each row runs a real MCP client against `createFirewallProxy()` over an in-memory upstream with two tools
- * (`get_weather`, `read_notes`). Inspect is mocked: the row's verdict `{ action, enforced, reasons: ['T0'], ...extra }`
- * is returned for its phase and ALLOW for every other phase. The outcome is read from what happened:
+ * What the proxy does with each action at each phase. Each row runs a real MCP client against `createFirewallProxy()`
+ * over an in-memory upstream with two tools (`get_weather`, `read_notes`). The firewall answers the row's verdict for
+ * its phase and ALLOW for every other one. The outcome is read from what happened:
  *   TOOL_DEFINITIONS  which tools tools/list returns (STOPS:tool-removed(<names>)), or the error it raises
- *   TOOL_CALL         whether the upstream tool ran (STOPS:tool-not-run)
- *   TOOL_RESULT       what the client got back: the upstream's result, or a withheld/masked one (STOPS:result-withheld)
+ *   TOOL_CALL         whether the upstream tool ran, and the text the client got instead
+ *   TOOL_RESULT       what the client got back: the upstream's result, the masked one, or the text in its place
  *   USER_INPUT, FINAL_RESPONSE, VOICE  never sent by the proxy (NOT_INSPECTED), checked over a list and a call
- * `onToolDefinitions` is the proxy's mode for blocked definitions; rows without it use the default, `hide`.
  */
 type Phase = 'USER_INPUT' | 'TOOL_CALL' | 'TOOL_RESULT' | 'FINAL_RESPONSE' | 'TOOL_DEFINITIONS' | 'VOICE';
 type Outcome = 'PROCEEDS' | `STOPS:${string}` | `RAISES:${string}` | 'NOT_INSPECTED';
@@ -37,54 +33,55 @@ const TOOL_NAMES = ['get_weather', 'read_notes'];
 
 // prettier-ignore
 const TABLE: Row[] = [
-  // TOOL_DEFINITIONS (default onToolDefinitions: 'hide')
+  // TOOL_DEFINITIONS
   { phase: 'TOOL_DEFINITIONS', action: 'ALLOW',            enforced: true,  outcome: 'PROCEEDS' },
   { phase: 'TOOL_DEFINITIONS', action: 'ALLOW',            enforced: false, outcome: 'PROCEEDS' },
   { phase: 'TOOL_DEFINITIONS', action: 'FLAG',             enforced: true,  outcome: 'PROCEEDS' },
   { phase: 'TOOL_DEFINITIONS', action: 'FLAG',             enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_DEFINITIONS', action: 'CHALLENGE',        enforced: true,  outcome: 'STOPS:tool-removed(get_weather,read_notes)', note: 'no tool named: every tool is withheld' },
+  { phase: 'TOOL_DEFINITIONS', action: 'CHALLENGE',        enforced: true,  outcome: 'STOPS:tool-removed(get_weather,read_notes)' },
   { phase: 'TOOL_DEFINITIONS', action: 'CHALLENGE',        enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_DEFINITIONS', action: 'REQUIRE_APPROVAL', enforced: true,  outcome: 'STOPS:tool-removed(get_weather,read_notes)', note: 'no tool named: every tool is withheld' },
+  { phase: 'TOOL_DEFINITIONS', action: 'REQUIRE_APPROVAL', enforced: true,  outcome: 'STOPS:tool-removed(get_weather,read_notes)' },
   { phase: 'TOOL_DEFINITIONS', action: 'REQUIRE_APPROVAL', enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_DEFINITIONS', action: 'BLOCK',            enforced: true,  outcome: 'STOPS:tool-removed(get_weather,read_notes)', note: 'no tool named: every tool is withheld' },
+  { phase: 'TOOL_DEFINITIONS', action: 'BLOCK',            enforced: true,  outcome: 'STOPS:tool-removed(get_weather,read_notes)' },
   { phase: 'TOOL_DEFINITIONS', action: 'BLOCK',            enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_DEFINITIONS', action: 'DURESS',           enforced: true,  outcome: 'PROCEEDS', note: 'review: DURESS proceeds (stops() is false)' },
-  { phase: 'TOOL_DEFINITIONS', action: 'DURESS',           enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_DEFINITIONS', action: 'SOMETHING_NEW',    enforced: true,  outcome: 'PROCEEDS', note: 'unknown action: treated as allow' },
+  { phase: 'TOOL_DEFINITIONS', action: 'SOMETHING_NEW',    enforced: true,  outcome: 'STOPS:tool-removed(get_weather,read_notes)' },
+  { phase: 'TOOL_DEFINITIONS', action: 'SOMETHING_NEW',    enforced: false, outcome: 'PROCEEDS' },
   // TOOL_CALL
-  { phase: 'TOOL_CALL',        action: 'ALLOW',            enforced: true,  outcome: 'PROCEEDS' },
-  { phase: 'TOOL_CALL',        action: 'ALLOW',            enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_CALL',        action: 'FLAG',             enforced: true,  outcome: 'PROCEEDS' },
-  { phase: 'TOOL_CALL',        action: 'FLAG',             enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_CALL',        action: 'CHALLENGE',        enforced: true,  outcome: 'STOPS:tool-not-run', note: 'an error result asking the user to verify; the proxy does not run a challenge' },
-  { phase: 'TOOL_CALL',        action: 'CHALLENGE',        enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_CALL',        action: 'REQUIRE_APPROVAL', enforced: true,  outcome: 'STOPS:tool-not-run' },
-  { phase: 'TOOL_CALL',        action: 'REQUIRE_APPROVAL', enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_CALL',        action: 'BLOCK',            enforced: true,  outcome: 'STOPS:tool-not-run' },
-  { phase: 'TOOL_CALL',        action: 'BLOCK',            enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_CALL',        action: 'DURESS',           enforced: true,  outcome: 'STOPS:tool-not-run', note: 'the tool does not run; the client gets "That isn\'t available right now."' },
-  { phase: 'TOOL_CALL',        action: 'DURESS',           enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_CALL',        action: 'SOMETHING_NEW',    enforced: true,  outcome: 'PROCEEDS', note: 'unknown action: treated as allow' },
+  { phase: 'TOOL_CALL', action: 'ALLOW',            enforced: true,  outcome: 'PROCEEDS' },
+  { phase: 'TOOL_CALL', action: 'ALLOW',            enforced: false, outcome: 'PROCEEDS' },
+  { phase: 'TOOL_CALL', action: 'FLAG',             enforced: true,  outcome: 'PROCEEDS' },
+  { phase: 'TOOL_CALL', action: 'FLAG',             enforced: false, outcome: 'PROCEEDS' },
+  { phase: 'TOOL_CALL', action: 'CHALLENGE',        enforced: true,  outcome: "STOPS:This can't be done." },
+  { phase: 'TOOL_CALL', action: 'CHALLENGE',        enforced: false, outcome: 'PROCEEDS' },
+  { phase: 'TOOL_CALL', action: 'REQUIRE_APPROVAL', enforced: true,  outcome: "STOPS:This is waiting for approval. Try the same call again once it's approved." },
+  { phase: 'TOOL_CALL', action: 'REQUIRE_APPROVAL', enforced: false, outcome: 'PROCEEDS' },
+  { phase: 'TOOL_CALL', action: 'BLOCK',            enforced: true,  outcome: "STOPS:This can't be done." },
+  { phase: 'TOOL_CALL', action: 'BLOCK',            enforced: false, outcome: 'PROCEEDS' },
+  { phase: 'TOOL_CALL', action: 'SOMETHING_NEW',    enforced: true,  outcome: "STOPS:This can't be done." },
+  { phase: 'TOOL_CALL', action: 'SOMETHING_NEW',    enforced: false, outcome: 'PROCEEDS' },
   // TOOL_RESULT
-  { phase: 'TOOL_RESULT',      action: 'ALLOW',            enforced: true,  outcome: 'PROCEEDS' },
-  { phase: 'TOOL_RESULT',      action: 'ALLOW',            enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_RESULT',      action: 'FLAG',             enforced: true,  outcome: 'PROCEEDS' },
-  { phase: 'TOOL_RESULT',      action: 'FLAG',             enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_RESULT',      action: 'CHALLENGE',        enforced: true,  outcome: 'STOPS:result-withheld' },
-  { phase: 'TOOL_RESULT',      action: 'CHALLENGE',        enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_RESULT',      action: 'REQUIRE_APPROVAL', enforced: true,  outcome: 'STOPS:result-withheld' },
-  { phase: 'TOOL_RESULT',      action: 'REQUIRE_APPROVAL', enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_RESULT',      action: 'BLOCK',            enforced: true,  outcome: 'STOPS:result-withheld' },
-  { phase: 'TOOL_RESULT',      action: 'BLOCK',            enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_RESULT',      action: 'DURESS',           enforced: true,  outcome: 'STOPS:result-replaced', note: 'the result is withheld; the client gets "That isn\'t available right now."' },
-  { phase: 'TOOL_RESULT',      action: 'DURESS',           enforced: false, outcome: 'PROCEEDS' },
-  { phase: 'TOOL_RESULT',      action: 'SOMETHING_NEW',    enforced: true,  outcome: 'PROCEEDS', note: 'unknown action: treated as allow' },
+  { phase: 'TOOL_RESULT', action: 'ALLOW',            enforced: true,  outcome: 'PROCEEDS' },
+  { phase: 'TOOL_RESULT', action: 'ALLOW',            enforced: false, outcome: 'PROCEEDS' },
+  { phase: 'TOOL_RESULT', action: 'FLAG',             enforced: true,  outcome: 'PROCEEDS' },
+  { phase: 'TOOL_RESULT', action: 'FLAG',             enforced: false, outcome: 'PROCEEDS' },
+  { phase: 'TOOL_RESULT', action: 'CHALLENGE',        enforced: true,  outcome: 'STOPS:Result removed by policy.' },
+  { phase: 'TOOL_RESULT', action: 'CHALLENGE',        enforced: false, outcome: 'PROCEEDS' },
+  { phase: 'TOOL_RESULT', action: 'REQUIRE_APPROVAL', enforced: true,  outcome: 'STOPS:Result removed by policy.' },
+  { phase: 'TOOL_RESULT', action: 'REQUIRE_APPROVAL', enforced: false, outcome: 'PROCEEDS' },
+  { phase: 'TOOL_RESULT', action: 'BLOCK',            enforced: true,  outcome: 'STOPS:Result removed by policy.' },
+  { phase: 'TOOL_RESULT', action: 'BLOCK',            enforced: false, outcome: 'PROCEEDS' },
+  { phase: 'TOOL_RESULT', action: 'SOMETHING_NEW',    enforced: true,  outcome: 'STOPS:Result removed by policy.' },
+  { phase: 'TOOL_RESULT', action: 'SOMETHING_NEW',    enforced: false, outcome: 'PROCEEDS' },
   // extra rows
-  { phase: 'TOOL_DEFINITIONS', action: 'BLOCK', enforced: true, outcome: 'STOPS:tool-removed(read_notes)', extra: { withheldTools: ['notes-server/read_notes'] }, note: 'withholds one tool: only that tool is removed' },
+  { phase: 'TOOL_DEFINITIONS', action: 'BLOCK', enforced: true, outcome: 'STOPS:tool-removed(read_notes)', extra: { withheldTools: ['notes-server/read_notes'] }, note: 'only the named tool is removed' },
+  { phase: 'TOOL_DEFINITIONS', action: 'FLAG', enforced: true, outcome: 'STOPS:tool-removed(read_notes)', extra: { withheldTools: ['notes-server/read_notes'] }, note: 'the list counts whatever the action is' },
   { phase: 'TOOL_DEFINITIONS', action: 'BLOCK', enforced: true, outcome: 'RAISES:McpError', onToolDefinitions: 'block', note: 'block mode fails the whole tools/list' },
-  { phase: 'TOOL_DEFINITIONS', action: 'BLOCK', enforced: true, outcome: 'PROCEEDS', onToolDefinitions: 'flag', note: 'flag mode lists every tool, annotated' },
+  { phase: 'TOOL_DEFINITIONS', action: 'BLOCK', enforced: false, outcome: 'PROCEEDS', onToolDefinitions: 'block' },
   { phase: 'TOOL_RESULT', action: 'ALLOW', enforced: true, outcome: 'STOPS:result-redacted', extra: { redactedText: MASKED }, note: 'the client gets the masked result' },
-  { phase: 'TOOL_CALL', action: 'ALLOW', enforced: true, outcome: 'PROCEEDS', extra: { billingStop: { reason: 'OUT_OF_CREDIT', message: 'Out of credit', action: 'TOP_UP' } }, note: 'review: billingStop is read by no SDK (not in the response type)' },
+  { phase: 'TOOL_RESULT', action: 'BLOCK', enforced: true, outcome: 'STOPS:Result removed by policy.', extra: { redactedText: MASKED }, note: 'masking never lets a stopped result through' },
+  { phase: 'TOOL_CALL', action: 'ALLOW', enforced: true, outcome: "STOPS:This can't be done.", extra: { instructions: [{ type: 'something_new' }] }, note: 'an instruction the SDK does not know stops' },
+  { phase: 'TOOL_CALL', action: 'BLOCK', enforced: true, outcome: 'PROCEEDS', extra: { instructions: [{ type: 'pass' }] }, note: 'the instructions win over the action' },
+  { phase: 'TOOL_CALL', action: 'BLOCK', enforced: true, outcome: "STOPS:This can't be done.", extra: { instructions: [{ type: 'stop_turn' }] }, note: 'a stop without a text' },
   { phase: 'USER_INPUT', action: 'BLOCK', enforced: true, outcome: 'NOT_INSPECTED', note: 'the proxy sees no user input' },
   { phase: 'FINAL_RESPONSE', action: 'BLOCK', enforced: true, outcome: 'NOT_INSPECTED', note: 'the proxy sees no model reply' },
   { phase: 'VOICE', action: 'BLOCK', enforced: true, outcome: 'NOT_INSPECTED', note: 'the proxy sees no audio' },
@@ -107,7 +104,7 @@ async function upstream() {
 }
 
 async function observe(row: Row): Promise<{ outcome: Outcome; phases: string[] }> {
-  const verdict = { action: row.action, enforced: row.enforced, reasons: ['T0'], ...(row.extra ?? {}) };
+  const verdict = { action: row.action, enforced: row.enforced, reasons: ['TEST'], ...(row.extra ?? {}) };
   const mock = mockFetch((call: Call) =>
     call.url.pathname === '/clients/aaf/inspect' ? { json: call.body.phase === row.phase ? verdict : { action: 'ALLOW', enforced: true } } : undefined,
   );
@@ -131,15 +128,16 @@ async function observe(row: Row): Promise<{ outcome: Outcome; phases: string[] }
         return { outcome: removed.length ? `STOPS:tool-removed(${removed.join(',')})` : 'PROCEEDS', phases: phases() };
       }
       case 'TOOL_CALL': {
-        await client.callTool({ name: 'get_weather', arguments: { city: 'Lisbon' } });
-        return { outcome: up.calls.length ? 'PROCEEDS' : 'STOPS:tool-not-run', phases: phases() };
+        const r = await client.callTool({ name: 'get_weather', arguments: { city: 'Lisbon' } });
+        expect(!!r.isError).toBe(up.calls.length === 0);
+        return { outcome: up.calls.length ? 'PROCEEDS' : `STOPS:${textOf(r)}`, phases: phases() };
       }
       case 'TOOL_RESULT': {
         const r = await client.callTool({ name: 'get_weather', arguments: { city: 'Lisbon' } });
         expect(up.calls).toEqual(['get_weather']);
         const text = textOf(r);
         const outcome: Outcome =
-          text === UPSTREAM_TEXT && !r.isError ? 'PROCEEDS' : text === MASKED ? 'STOPS:result-redacted' : /withheld/.test(text) ? 'STOPS:result-withheld' : 'STOPS:result-replaced';
+          text === UPSTREAM_TEXT && !r.isError ? 'PROCEEDS' : text === MASKED ? 'STOPS:result-redacted' : `STOPS:${text}`;
         return { outcome, phases: phases() };
       }
       default: {
@@ -161,7 +159,7 @@ async function observe(row: Row): Promise<{ outcome: Outcome; phases: string[] }
 const label = (r: Row) =>
   `${r.phase} ${r.action} enforced=${r.enforced}${r.extra ? ` +${Object.keys(r.extra).join('+')}` : ''}${r.onToolDefinitions ? ` (${r.onToolDefinitions} mode)` : ''}`;
 
-describe('T0 baseline: MCP firewall proxy decision x phase', () => {
+describe('what the proxy does with each action at each phase', () => {
   it.each(TABLE.map((r) => [label(r), r] as const))('%s', async (_name, row) => {
     const { outcome, phases } = await observe(row);
     expect(outcome).toBe(row.outcome);

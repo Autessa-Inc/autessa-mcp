@@ -47,7 +47,7 @@ describe('createAgentToolsServer', () => {
     expect(tools[1]!.inputSchema.type).toBe('object');
     expect(mock.calls[0]!.url.searchParams.get('include')).toBe('builtin,tenant');
     expect(mock.calls[0]!.headers['authorization']).toBe(TEST_KEY);
-    expect(mock.calls[0]!.headers['user-agent']).toBe('autessa-js/0.1.0 (mcp-tools)');
+    expect(mock.calls[0]!.headers['user-agent']).toBe('autessa-js/0.2.0 (mcp-tools)');
   });
 
   it('calls a tool and returns text plus structured content', async () => {

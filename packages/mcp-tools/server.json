@@ -3,7 +3,7 @@
   "name": "io.github.Autessa-Inc/mcp-tools",
   "title": "Autessa Agent Tools",
   "description": "Your Autessa agent tools (search, Drive, messaging, approvals, Agent Cards) as an MCP server.",
-  "version": "0.1.1",
+  "version": "0.3.0",
   "websiteUrl": "https://docs.autessa.com",
   "repository": {
     "url": "https://github.com/Autessa-Inc/autessa-mcp",
@@ -15,7 +15,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@autessa/mcp-tools",
-      "version": "0.1.1",
+      "version": "0.3.0",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "environmentVariables": [
