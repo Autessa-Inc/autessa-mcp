@@ -1,6 +1,6 @@
 {
   "name": "@autessa/mcp-firewall",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "mcpName": "io.github.Autessa-Inc/mcp-firewall",
   "description": "MCP firewall proxy: wrap any MCP server and check every tool definition, call and result with the Autessa AI Application Firewall.",
   "license": "Apache-2.0",
@@ -28,8 +28,8 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@autessa/core": "^0.2.1",
-    "@autessa/firewall": "^0.2.1",
+    "@autessa/core": "^0.5.0",
+    "@autessa/firewall": "^0.5.0",
     "@modelcontextprotocol/sdk": "^1.32.2"
   },
   "devDependencies": {

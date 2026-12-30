@@ -20,7 +20,7 @@ import { AGENT_TOOLS, CARD_TOOLS, featureContext, SYNTH_TOOLS, type FeatureTool 
 export { AGENT_TOOLS, CARD_TOOLS, MCP_CHECK_WAIT_SECONDS, SYNTH_TOOLS, type FeatureTool } from './featureTools';
 
 export const SERVER_NAME = 'autessa-agent-tools';
-export const SERVER_VERSION = '0.3.0';
+export const SERVER_VERSION = '0.4.0';
 
 /**
  * Where tools come from:
@@ -44,7 +44,7 @@ export interface AgentToolsServerOptions {
   allow?: string[];
   /** Never expose these tool names. */
   deny?: string[];
-  /** Ties tool calls to a conversation for firewall checks and history. */
+  /** Ties tool calls to a conversation, for history. */
   sessionId?: string;
   /** Agent Cards: the card to pay with when the model doesn't name one. Default: the key's only card. */
   cardId?: string;
@@ -58,12 +58,12 @@ function toClient(c: AgentToolsServerOptions['client']): AutessaClient {
 }
 
 /** Converts an Autessa agent tool into an MCP tool definition. */
-export function toMcpTool(t: AgentTool): Tool {
+export function toMcpTool(t: AgentTool & { name: string }): Tool {
   const schema = (t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : {}) as Record<string, unknown>;
   return {
     name: t.name,
     ...(t.title ? { title: t.title } : {}),
-    description: t.description,
+    ...(t.description ? { description: t.description } : {}),
     inputSchema: { ...schema, type: 'object' } as Tool['inputSchema'],
     annotations: { ...(t.title ? { title: t.title } : {}) },
   };
@@ -132,7 +132,7 @@ export function createAgentToolsServer(options: AgentToolsServerOptions = {}): S
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const remote = remoteInclude.length ? await listAgentTools(client, { include: remoteInclude }) : [];
     // This server's own tools win a name clash, so a listed tool always runs what it describes.
-    const tools = [...[...local.values()].map((t) => t.definition), ...remote.filter((t) => !local.has(t.name)).map(toMcpTool)];
+    const tools = [...[...local.values()].map((t) => t.definition), ...remote.filter((t): t is AgentTool & { name: string } => !!t.name && !local.has(t.name)).map(toMcpTool)];
     return { tools: tools.filter((t) => visible(t.name)) };
   });
 
@@ -151,7 +151,8 @@ export function createAgentToolsServer(options: AgentToolsServerOptions = {}): S
       const res = await invokeAgentToolRaw(client, name, (req.params.arguments ?? {}) as Record<string, unknown>, {
         ...(options.sessionId ? { sessionId: options.sessionId } : {}),
       });
-      return toCallToolResult(res.output, res.isError);
+      // A stopped call has no result, whatever else the answer says.
+      return toCallToolResult(res.output, res.isError || !!res.stopped);
     } catch (err) {
       return errorResult(err);
     }

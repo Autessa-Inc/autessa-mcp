@@ -1,5 +1,5 @@
 import { appendFileSync } from 'node:fs';
-import type { InspectResponse } from '@autessa/firewall';
+import type { FirewallCantVerify, FirewallChallenge, InspectResponse } from '@autessa/firewall';
 
 /** One verdict as the proxy reports it through `onVerdict`. */
 export interface VerdictEvent {
@@ -15,6 +15,21 @@ export interface VerdictEvent {
   error?: unknown;
 }
 
+/** A call or a result that waits for the person to verify, or can't. It never has their answer. */
+export interface VerificationEvent {
+  phase: 'TOOL_CALL' | 'TOOL_RESULT';
+  /** The upstream server's name. */
+  server?: string;
+  sessionId: string;
+  toolName: string;
+  /** What to ask them. Send their answer with `firewall.handleChallenge(challenge.challengeId, answer)`. */
+  challenge?: Partial<FirewallChallenge> & { challengeId: string };
+  /** They have to verify and can't: why (`code`), with a sentence for your logs. */
+  cantVerify?: FirewallCantVerify;
+  /** When a lockout ends (an ISO time). */
+  until?: string;
+}
+
 export interface VerdictLogOptions {
   /** `stderr` (default) or a file path to append JSON lines to. Never stdout: that is the MCP channel on stdio. */
   destination?: 'stderr' | string;
@@ -26,7 +41,7 @@ export interface VerdictLogOptions {
 
 /**
  * A verdict logger for `onVerdict`: one JSON line per check with the time, phase, server, tool, action,
- * enforced, reasons, finding kinds, withheld tools and event id. Arguments and results are left out unless
+ * enforced, reasons, finding kinds, withheld tools, event id, and the challenge id when the person has to verify. Arguments and results are left out unless
  * `includePayloads` is set.
  */
 export function createVerdictLogger(options: VerdictLogOptions = {}): (event: VerdictEvent) => void {
@@ -49,6 +64,8 @@ export function createVerdictLogger(options: VerdictLogOptions = {}): (event: Ve
             reasons: v.reasons ?? [],
             ...(kinds.length ? { findings: kinds } : {}),
             ...(v.eventId ? { eventId: v.eventId } : {}),
+            ...(v.challenge?.challengeId ? { challengeId: v.challenge.challengeId } : {}),
+            ...(v.cantVerify?.code ? { cantVerify: v.cantVerify.code } : {}),
           }
         : {}),
       ...(event.withheld?.length ? { withheld: event.withheld } : {}),

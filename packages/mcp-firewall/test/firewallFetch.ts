@@ -1,6 +1,8 @@
 import { scenarioSessionId } from '@autessa/firewall/testing';
 import { mockFetch as plainMockFetch, type Route } from '../../mcp-tools/test/mockFetch';
 
+process.env['AUTESSA_FIREWALL_ID'] = 'fw_test';
+
 export { TEST_KEY, type Call } from '../../mcp-tools/test/mockFetch';
 
 /** `mockFetch` that also starts firewall sessions. Those requests are in `started`, not in `calls`. */

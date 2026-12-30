@@ -51,10 +51,10 @@ On Windows (PowerShell):
 claude mcp add autessa-tools --env AUTESSA_API_KEY="$env:AUTESSA_API_KEY" '--' npx -y @autessa/mcp-tools
 ```
 
-**3. Or wrap a server you already use with the firewall:**
+**3. Or wrap a server you already use with the firewall.** In Autessa, create an external agent under **AI Application Firewall**, and set its `firewallId` as `AUTESSA_FIREWALL_ID`. To make one that blocks prompt injection with the Autessa CLI: `autessa agent-firewall create-config --config '{"name": "Support agent", "userInputs": {"promptInjection": "BLOCK"}}'`. On Windows, put that JSON in a file and pass `--config '@agent.json'`.
 
 ```bash
-claude mcp add notes --env AUTESSA_API_KEY="$AUTESSA_API_KEY" -- \
+claude mcp add notes --env AUTESSA_API_KEY="$AUTESSA_API_KEY" --env AUTESSA_FIREWALL_ID="$AUTESSA_FIREWALL_ID" -- \
   npx -y @autessa/mcp-firewall -- npx -y your-notes-mcp-server
 ```
 
@@ -62,7 +62,7 @@ On Windows (PowerShell):
 
 ```powershell
 # Quote '--': unquoted, PowerShell can drop it before claude sees it.
-claude mcp add notes --env AUTESSA_API_KEY="$env:AUTESSA_API_KEY" '--' `
+claude mcp add notes --env AUTESSA_API_KEY="$env:AUTESSA_API_KEY" --env AUTESSA_FIREWALL_ID="$env:AUTESSA_FIREWALL_ID" '--' `
   npx -y @autessa/mcp-firewall '--' npx -y your-notes-mcp-server
 ```
 
@@ -102,9 +102,9 @@ The two packages in this repo are thin clients for the live Autessa platform. Th
 ### Companies, tenants and members
 
 - **Company.** Everything in Autessa belongs to a company. When you sign up, you get a company of your own, and you are its **company admin**.
-- **Tenant.** One company's space in Autessa, with its own resources: tables, Drives, tools, agents, apps, phone numbers, secrets, firewall policies and keys. The tools a key sees through `@autessa/mcp-tools` are the tools of the key's tenant.
+- **Tenant.** One company's space in Autessa, with its own resources: tables, Drives, tools, agents, apps, phone numbers, secrets, firewall configs and keys. The tools a key sees through `@autessa/mcp-tools` are the tools of the key's tenant.
 - **Members, teams and company roles.** People are members of the company. They can be put in teams (also called groups) and given company roles such as `Developer`. Access to a table, Drive, agent or tool can be granted to a member, a team, a company role or the whole company.
-- **Company admin.** A company admin creates API keys and deploy keys, binds Agent Cards to keys, and approves changed tool definitions in the firewall.
+- **Company admin.** A company admin creates API keys and deploy keys, and binds Agent Cards to keys.
 
 What a tenant holds, and which of it the MCP packages reach:
 
@@ -113,8 +113,8 @@ What a tenant holds, and which of it the MCP packages reach:
 | Tables (AutessaDB) | Typed data tables, with row security, masked columns and optional vector search | `autessadb_search` |
 | Drives | File storage you can search and read | `drive_search`, `drive_read` |
 | Tools | AutessaScript programs (`.as` files) and built-in tool types | Your company's tools (`tenant`) |
-| Agents | AI agents with instructions, a model, tools and a firewall policy | `agent_*` tools (opt-in) |
-| Firewall policies | The AI Application Firewall's rules | Every check the proxy makes |
+| Agents | AI agents with instructions, a model, tools and a firewall | `agent_*` tools (opt-in) |
+| External agents | An agent you run yourself, with its own firewall config: what is checked, and what happens then | Every check the proxy makes (`--firewall-id`) |
 | Agent Cards | Payment cards for agents, paid from the company's prepaid balance | Agent Cards tools (opt-in) |
 | Keys | API keys (Settings → API keys) and deploy keys (Settings → Deploy keys) | `AUTESSA_API_KEY` |
 
@@ -151,7 +151,7 @@ Both packages use the shared Autessa client (`@autessa/core`), so every call beh
 | Behavior | What happens |
 |---|---|
 | **Base URL** | `https://api.autessa.com`. Change it with `AUTESSA_BASE_URL` |
-| **Timeout** | 30 seconds per attempt. The proxy's `--timeout` caps one whole check, retries included |
+| **Timeout** | 30 seconds per attempt. For the proxy, one whole check takes at most 30 seconds, retries included (`--timeout`) |
 | **Retries** | 429 (busy), 502, 503, 504 and network errors are retried, up to 5 attempts in total, with backoff. A `Retry-After` header is honored |
 | **Idempotency** | Every POST carries an `Idempotency-Key` header that stays the same across retries, so a retried action never runs twice |
 | **Errors** | Every failure has a status, a code, a message, a request id and, when there is one, a hint. The tools server returns them to the client as `<message> (<hint>) [request <id>]` with `isError: true` |
@@ -194,7 +194,7 @@ An MCP server that gives any MCP client the Autessa tools your key may run: Aute
 2. On `tools/list`, the server asks Autessa which built-in and company tools the key may run (`GET /clients/agent-tools`, with only the groups you included), adds the opt-in tools it answers itself, applies `--allow` and `--deny`, and returns the list. Each tool keeps the name, title, description and input schema Autessa gives it.
 3. On `tools/call` of a built-in or company tool, it runs the tool on Autessa (`POST /clients/agent-tools/{name}/invoke`). Agent, synth and Agent Cards tools go through the agents, synth and cards packages to `/clients/agents/*`, `/clients/synthetic-data/*` and `/clients/cards/*`.
 4. The answer comes back to the client as JSON text, plus `structuredContent` when it is an object. Agent Cards tools answer in plain text.
-5. If your company's firewall policy checks tool calls, it applies here too, on the Autessa side.
+5. The tools server names no external agent, so no firewall config applies to its calls. To check them, wrap the tools server with the firewall proxy.
 
 The groups (`--include`):
 
@@ -254,7 +254,7 @@ autessa-mcp-tools [--transport stdio|http] [--port 3333] [--host 127.0.0.1]
 - **Opt-in groups are off by default**, so adding the tools server never starts agent conversations, spends credit on data generation or asks to spend money unless you ask for it.
 - **The server's own tools win a name clash.** If one of your company's tools has the same name as an `agent_*`, `synth_*` or Agent Cards tool you opted in to, the server's own tool is the one listed and run, so a listed tool always runs what it describes.
 - **Narrow what an assistant can do** with `--allow` and `--deny`, for example `--deny send_email`, or a separate server entry with `--include cards` and its own key for payments.
-- **Session id.** `createAgentToolsServer({ sessionId })` ties built-in and company tool calls to a conversation for firewall checks and history. There is no command-line flag for it.
+- **Session id.** `createAgentToolsServer({ sessionId })` ties built-in and company tool calls to a conversation, for history. There is no command-line flag for it.
 - The server's MCP instructions tell the client what it offers, including the opt-in groups you turned on.
 
 #### A complete example
@@ -290,27 +290,27 @@ A proxy that puts the Autessa AI Application Firewall in front of any MCP server
 
 #### What you build with it
 
-- Any third-party MCP server, wrapped with one command: unsafe tools hidden, blocked calls never run, results checked and masked.
+- Any third-party MCP server, wrapped with one command: unsafe tools hidden, blocked calls never run, keys taken out of arguments, results checked.
 - A remote MCP server (`--upstream-url`) wrapped and served to a team over HTTP, behind a bearer key.
 - An audit trail of every tool definition, call and result an assistant used, as JSON lines (`--log-verdicts`) and as events in Autessa.
-- A proxy that knows your own conversation and the person in it (`--session-id`, `--subject-id`), so a risky call can wait for an admin's approval and then run.
+- A proxy that knows your own conversation and the person in it (`--session-id`, `--subject-id`), so a risky call can wait until the person has verified, and then run.
 
 #### How it works
 
 1. The proxy starts the real server from the command after `--` (stdio), or connects to `--upstream-url` (streamable HTTP). It copies the server's instructions, and passes its resources and prompts through unchanged when it has them.
-2. **Tool definitions.** On every `tools/list` it sends all definitions (name, description, input schema and server name) to the firewall's `TOOL_DEFINITIONS` check. The firewall looks for poisoned descriptions, hidden instructions, excessive permissions and definitions that changed since it first saw them. The tools it withholds are hidden (`hide`, the default), or fail the whole list (`block`).
-3. **Tool calls.** Every `tools/call` is checked (`TOOL_CALL`, with the tool name and arguments) before it reaches the server. A stopped call never runs.
-4. **Tool results.** Every result is checked (`TOOL_RESULT`) before the client sees it: its `content` and its `structuredContent`, side by side, so an unsafe `content` can't hide behind a harmless `structuredContent`. A stopped result is withheld; a masked one reaches the client masked.
+2. **Tool definitions.** It reads every page of the server's tool list and sends it to the firewall's `TOOL_DEFINITIONS` check (name, description, input schema and server name) when it is new for the conversation, when it changed, or when the agent's settings did. The tools the firewall withholds are hidden (`hide`, the default), or fail the whole list (`block`).
+3. **Tool calls.** Every `tools/call` is checked (`TOOL_CALL`, with the tool name and arguments) before it reaches the server. A stopped call never runs, and a changed one reaches the server with the arguments it may have.
+4. **Tool results.** Every result is checked (`TOOL_RESULT`) before the client sees it: its `content` and its `structuredContent`, side by side, so an unsafe `content` can't hide behind a harmless `structuredContent`. A stopped result is held back. One that waits for the person is kept, and the same call later gets it without running again.
 5. **Changed tools.** When the server says its tools changed (`notifications/tools/list_changed`), the proxy forgets what it checked, checks the new definitions, then forwards the notification so the client lists the tools again. The proxy declares `tools.listChanged`.
 6. **Events.** Every check shows in Autessa under Firewall → Events, and through `onVerdict` and the verdict log.
 
 What the proxy checks:
 
-| Point | Checked | When the policy stops it |
+| Point | Checked | When it is stopped |
 |---|---|---|
-| `TOOL_DEFINITIONS` | Yes, on every `tools/list` | The withheld tools are left out (or the whole list fails) |
-| `TOOL_CALL` | Yes, every call | The call never reaches the server |
-| `TOOL_RESULT` | Yes, every result (`content` and `structuredContent`) | The result is withheld |
+| `TOOL_DEFINITIONS` | Yes, the whole list, when it is new or changed | The withheld tools are left out (or the whole list fails) |
+| `TOOL_CALL` | Yes, every call | The call never reaches the server, or only with the arguments it may have |
+| `TOOL_RESULT` | Yes, every result (`content` and `structuredContent`) | The result is held back |
 | `USER_INPUT` | **No.** The proxy never sees the person's messages | |
 | `FINAL_RESPONSE` | **No.** The proxy never sees the model's reply | |
 | `VOICE` | **No** | |
@@ -329,15 +329,16 @@ autessa-mcp-firewall [options] --upstream-url <url>     # wrap a remote (HTTP) s
 
 | Option | Default | What it does |
 |---|---|---|
-| `--policy <name>` | your company's default policy | The firewall policy to apply |
-| `--profile fast\|balanced\|thorough` | the policy's setting | Which detection layers run. Any other value stops the proxy |
+| `--firewall-id <id>` | `AUTESSA_FIREWALL_ID` | Which external agent this is: its firewall config decides. Without one the proxy doesn't start |
 | `--session-id <id>` | a random id per run | Your own id for this conversation, at least 8 bytes. Not for `--transport http`, where each MCP session is its own conversation |
-| `--subject-id <id>` | none | Your id for the person using the proxy. Approvals need it. With `--transport http` it applies to every client |
+| `--subject-id <id>` | none | Your own id for the person using the proxy, from your sign-in. Without it nobody can verify. With `--transport http` it applies to every client |
+| `--call-id <id>` | none | On a phone call to an Autessa number: the call's id. Not for `--transport http` |
+| `--voice` | off | The person speaks their answers |
 | `--on-tool-definitions hide\|block` | `hide` | Leave withheld tools out of the list, or fail the whole list (below) |
-| `--fail-open` | off (fail closed) | If Autessa can't be reached, times out, is overloaded or fails, let traffic through instead of stopping it (below) |
-| `--timeout <ms>` | the client's own timeout (30 s per attempt) | Longest one check may take, retries included. Running out of time counts as a failed check |
+| `--fail-open` | off (fail closed) | If Autessa can't be reached, doesn't answer in time or fails, let traffic through instead of stopping it (below) |
+| `--timeout <ms>` | the client's own timeout (30 s) | Longest one check may take, retries included. Running out of time counts as a failed check |
 | `--upstream-url <url>` | | Wrap a remote server over streamable HTTP instead of a command |
-| `--upstream-name <name>` | the server's own name | Name used to pin tool definitions and shown in events. Without one: the name the server reports, else the command's file name, else the URL's host |
+| `--upstream-name <name>` | the server's own name | The server's name in the firewall config and in events. Without one: the name the server reports, else the command's file name, else the URL's host |
 | `--transport stdio\|http` | `stdio` | How your client connects to the proxy |
 | `--port`, `--host` | `3334`, `127.0.0.1` | For `--transport http` |
 | `--auth-key <key>` | none | For `--transport http`: every request must send `Authorization: Bearer <key>` (compared in constant time; anything else gets 401). At least 16 characters. **Required on any host other than loopback** (`127.0.0.1`, `::1`, `localhost`): without one the proxy refuses to start there, because anyone who could reach it could use your Autessa key and the wrapped server's tools |
@@ -349,6 +350,7 @@ autessa-mcp-firewall [options] --upstream-url <url>     # wrap a remote (HTTP) s
 | Environment variable | What it does |
 |---|---|
 | `AUTESSA_API_KEY` | The key for the firewall checks. Required |
+| `AUTESSA_FIREWALL_ID` | Which external agent this is, instead of `--firewall-id`. One of the two is required |
 | `AUTESSA_SESSION_SECRET` | Your session signing secret, to sign session ids yourself instead of asking Autessa |
 | `AUTESSA_BASE_URL` | A different Autessa API |
 | `AUTESSA_MCP_FIREWALL_AUTH_KEY` | The HTTP bearer key, instead of `--auth-key`. Preferred: a command-line flag is visible to other users of the machine |
@@ -356,14 +358,14 @@ autessa-mcp-firewall [options] --upstream-url <url>     # wrap a remote (HTTP) s
 | `AUTESSA_MCP_LOG_VERDICTS` | `stderr` or a file path, instead of `--log-verdicts` |
 | `AUTESSA_MCP_LOG_PAYLOADS` | `1`, `true` or `yes`, instead of `--log-payloads` |
 
-**Tool definitions.** Findings have a `kind`: `TOOL_POISONING`, `DEFINITION_CHANGED`, `HIDDEN_INSTRUCTIONS` or `EXCESSIVE_PERMISSION`. The firewall remembers each definition per server and name the first time it sees it (a **tool pin**), so a server that quietly changes a tool later is caught.
+**Tool definitions.** Findings have a `kind`: `TOOL_POISONING`, `HIDDEN_INSTRUCTIONS` or `EXCESSIVE_PERMISSION`.
 
 | Mode | Result |
 |---|---|
 | `hide` | Tools the firewall withholds are left out of the list, and calls to them don't run, even from a client that never listed tools. When the definitions are stopped and no tool is named, every tool is left out. A refused call is not sent to the firewall: it is reported to `onVerdict` as a `TOOL_CALL` BLOCK with reason `TOOL_WITHHELD`. A withheld tool stays refused for the session until a later check is sent its definition and lets it through, even if a later listing leaves it out |
 | `block` | The whole list fails with `The Autessa firewall blocked this server's tools: <names>. Reason: <reasons>.` |
 
-A tool that stays in the list but has findings (a `FLAG`, or a policy in monitor mode) carries them in `_meta["autessa/firewall"]`.
+A tool that stays in the list but has findings (something that is only recorded) carries them in `_meta["autessa/firewall"]`.
 
 A client may call a tool it never listed. The proxy checks the server's tool list first (every page of it), so a withheld tool is never run.
 
@@ -371,50 +373,49 @@ A client may call a tool it never listed. The proxy checks the server's tool lis
 
 | Verdict | Tool call | Tool result |
 |---|---|---|
-| `ALLOW`, `FLAG` | forwarded | returned |
-| `BLOCK` | not run: `This can't be done.` | withheld: `Result removed by policy.` |
-| `CHALLENGE` | not run: `This can't be done.` | withheld: `Result removed by policy.` |
-| `REQUIRE_APPROVAL` | waits: `This is waiting for approval. Try the same call again once it's approved.` | withheld: `Result removed by policy.` |
-| anything else | not run: `This can't be done.` | withheld: `Result removed by policy.` |
+| `ALLOW`, `MONITOR` | forwarded | returned |
+| `REDACT` | forwarded **with the changed arguments**: the server never gets the original | held back (a result is never changed) |
+| `VERIFY_FIRST` | not run: the model is told that the person has to verify first | kept, and the model is told the same |
+| `BLOCK`, and anything else | not run: `This can't be done.` | held back: `Result removed by policy.` |
 
-The text comes from the firewall, so it can differ. The client gets it as a tool result with `isError: true`, which MCP clients show to the model. It never says why: the reasons are in the verdict log and `onVerdict`.
+The text comes from the firewall, so it can differ. The client gets it as a tool result with `isError: true`, which MCP clients show to the model. The reasons are in the verdict log and `onVerdict`.
 
 #### What you get back
 
 - The upstream server's tools, minus the withheld ones. Tools with findings that stay carry them in `_meta`.
-- Each tool result as the server sent it, or masked, or replaced by one of the texts above.
-- **Masked results.** When a result may go on but the verdict carries `redactedText` (the result with personal data and secrets masked), the client gets the masked version, never the original: `content` and `structuredContent` are each replaced by their masked form. If the masked text can't be matched back to them, the client gets it as a single text block. For a tool that declares an `outputSchema`, masked data that no longer fits the schema (a card number stored as a JSON number, say) can't be sent as `structuredContent`, so the client gets the masked text as an error result instead of a schema error. Tool-call arguments are forwarded as the client sent them: the server sends `redactedText` for results only.
-- A verdict event per check, through `onVerdict` (from code) or the verdict log: `{ phase, server, toolName?, verdict?, withheld?, payload?, error? }`. A verdict log line holds the time (`ts`), `phase`, `server`, `toolName`, `action`, `enforced`, `reasons`, `findings` (the finding kinds), `eventId`, `withheld` and `error`, plus `payload` only with `--log-payloads`. It never holds your key.
+- Each tool result as the server sent it, or replaced by one of the texts above.
+- A verification event when a call or a result waits for the person, through `onVerification`.
+- A verdict event per check, through `onVerdict` (from code) or the verdict log: `{ phase, server, toolName?, verdict?, withheld?, payload?, error? }`. A verdict log line holds the time (`ts`), `phase`, `server`, `toolName`, `action`, `enforced`, `reasons`, `findings` (the finding kinds), `eventId`, `challengeId`, `cantVerify`, `withheld` and `error`, plus `payload` only with `--log-payloads`. It never holds your key.
 
 #### Key, permissions and limits
 
 - A key allowed to use the firewall (a developer key works), in `AUTESSA_API_KEY`. It needs the `AAF_SESSION_START` permission unless you set `AUTESSA_SESSION_SECRET`.
-- Tool pins are read-only through the API: only a company admin, signed in to Autessa, approves a changed definition, in the firewall's tool definitions. An API key can list pins but never approve one.
 - HTTP mode needs `--auth-key` (16 characters or more) on any non-loopback host.
 
 #### Good to know
 
-- **Monitor mode.** When your policy only monitors, verdicts come back with `enforced: false`. The proxy then withholds and blocks nothing: every tool is listed (flagged ones carry their findings in `_meta["autessa/firewall"]`), every call runs and every result is returned unmasked. The verdict log and `onVerdict` still show what the policy would have done. Set the policy to Enforce to stop anything.
-- **No policy.** Until your company has a policy, nothing is checked: every action is `ALLOW`, and `warnings` on the verdict says so (it is also printed once to stderr).
-- **Fail closed by default.** When a check can't be made, the proxy stops traffic: the tool list fails, a call doesn't run, and a result is withheld, each with a plain message. A call to a tool whose definition hasn't been checked (because the check failed, or the tool was not in the last listing) is refused too. When retrying won't help (a rejected key, a policy that doesn't exist, a refused session id, an answer that isn't a verdict), the message says what is wrong; otherwise it says to try again shortly.
-- **Fail open.** `--fail-open` (`failOpen: true`) lets traffic through only when Autessa can't be reached, times out, is overloaded or fails. Any other failed check still stops the step. Watch the verdict log when you use it.
+- **What is only recorded.** When something is only recorded (`MONITOR`, or `enforced: false`), the proxy withholds and changes nothing: every tool is listed (ones with findings carry them in `_meta["autessa/firewall"]`), every call runs and every result is returned. The verdict log and `onVerdict` still show it. A new config only records, until you choose what should be stopped.
+- **Fail closed by default.** When a check can't be made, the proxy stops traffic: the tool list fails, a call doesn't run, and a result is held back (and kept, so the same call can get it later), each with a plain message. A call to a tool whose definition hasn't been checked is refused too. When retrying won't help (a rejected key, a `firewallId` Autessa doesn't know, a refused session id, an answer that isn't a verdict), the message says what is wrong.
+- **Fail open.** `--fail-open` (`failOpen: true`) lets traffic through only when Autessa can't be reached, doesn't answer in time or fails. It never counts for a refusal, an answer that isn't a verdict, or a call or result that was held. Watch the verdict log when you use it.
 - **Alerts.** To react in your own system when the firewall alerts your team, poll `events()` from a separate job with its own `AAF_MONITOR` key. See [Alerts](https://github.com/Autessa-Inc/autessa-js/tree/main/packages/firewall#alerts).
 - **Conversation id.** Over HTTP it is the MCP session id, so each MCP session is its own conversation. On stdio it is a random id for as long as the proxy runs, or your own with `--session-id` (`sessionId`). Take your own id from your server's records, never from the end user, and use one per conversation. A placeholder such as `demo`, and an id under 8 or over 1,024 bytes, is refused at start.
-- **Person.** `--subject-id` (`subjectId`) is your id for the signed-in person. It is sent with every check. `--transport http` and `startHttpProxy` use one for every client, so run one proxy per person if you need it. When the person changes, start a new conversation.
+- **Person.** `--subject-id` (`subjectId`) is your own id for the signed-in person, the same one for the whole conversation. **It comes from your server's sign-in, never from the client or the model**, because Autessa can't check that it is the right person. Without it nobody can verify, and limits for each person can't count. `--transport http` and `startHttpProxy` use one for every client, so run one proxy per person if you need it. When the person changes, start a new conversation.
 - **Sessions.** The proxy turns the conversation id into a signed session id. By default Autessa signs it, and your key needs the `AAF_SESSION_START` permission. To sign it yourself, set `AUTESSA_SESSION_SECRET` (from AI Firewall > Session signing), or pass `sessions: { secret }` from code.
-- **Tool settings.** From code, `toolSettings` says what you know about a tool: `{ send_report: { toolGated: true, toolDisclosure: { sensitive: true }, toolType: 'SEND_EMAIL' } }` (it needs a verified person, returns sensitive records, and is of that type). They can only add protection: when the policy has a setting for the tool, the policy's is used.
-- **Approvals.** A call that needs approval doesn't run. The model gets the waiting text, and an admin approves or rejects the call in Autessa. Once approved, the same call (same tool and arguments) made again in the same conversation runs. Approvals need the person's id (`--subject-id`, `subjectId`): nobody can approve a call from an anonymous conversation. A stdio proxy gets a new random conversation id each time it starts, so set `--session-id` if an approval must outlive a restart.
-- **Verification.** MCP gives the proxy no way to ask the person a question, so a call that needs verification is blocked. An app that gives the proxy its own conversation id and person id can verify the person itself, with [`@autessa/firewall`](https://github.com/Autessa-Inc/autessa-js/tree/main/packages/firewall) and the same two ids. The call can then be made again, and is checked again.
+- **Tool settings.** From code, `toolSettings` says what you know about a tool: `{ send_report: { toolGated: true, toolDisclosure: { sensitive: true }, toolType: 'SEND_EMAIL' } }` (it needs a verified person, returns sensitive records, and is of that type). They can only add protection: what the agent's config says about the tool comes first.
+- **Verifying the person.** MCP gives the proxy no way to ask the person, so it tells the model to, and your app does it. `onVerification` gives you `{ phase, server, sessionId, toolName, challenge?, cantVerify?, until? }`, and the verdict log has the `challengeId`. Show `challenge.prompt` in your own masked input, and send the answer with `proxy.firewall.handleChallenge(challenge.challengeId, answer)` (or from another process, with [`@autessa/firewall`](https://github.com/Autessa-Inc/autessa-js/tree/main/packages/firewall) and the same key). The answer is a secret: never put it in the chat or your logs. When they passed, let the model make the same call again. It is always checked again first. It needs your own conversation id and the person's id (`--session-id` and `--subject-id`).
+- **Results that wait.** A result over a limit on sensitive records waits until the person has verified. The proxy keeps it in memory, for an hour at most, up to 10 for a conversation and 200 in all. The same call made again gets it, without running the tool a second time. After a restart it runs again, so a tool that changes something should be safe to repeat.
 - **HTTP mode.** Each MCP session is its own conversation, and all sessions share one connection to the upstream server. A request with a disallowed `Origin` gets 403 before anything else (DNS-rebinding protection, as the MCP transport spec asks); then, with an auth key, a request without the right bearer key gets 401. Requests with no `Origin` (non-browser MCP clients) and from `localhost`, `127.0.0.1` or `[::1]` origins are always allowed. The proxy sends no CORS headers and doesn't answer a browser's preflight (`OPTIONS`) request, so `--allowed-origins` only helps when a page and the proxy share an origin, for example behind a reverse proxy.
-- **The proxy sees tools only.** It never checks the person's messages, the model's replies or voice; resources and prompts pass through unchanged.
+- **The client's own history keeps the original of a changed call.** The server never gets it, but the proxy can't change what the client already has.
+- **It can't ask the person to verify.** Your app has to.
+- **It sees tools only.** It never sees the person's messages, the model's replies or voice, so settings for those can't work with the proxy alone. Resources and prompts pass through unchanged.
 
 #### A complete example
 
-Wrap a filesystem server, enforce a named policy, and log every verdict to a file:
+Wrap a filesystem server and log every verdict to a file:
 
 ```bash
-claude mcp add files --env AUTESSA_API_KEY="$AUTESSA_API_KEY" -- \
-  npx -y @autessa/mcp-firewall --policy mcp-strict --log-verdicts /tmp/mcp-verdicts.jsonl \
+claude mcp add files --env AUTESSA_API_KEY="$AUTESSA_API_KEY" --env AUTESSA_FIREWALL_ID="$AUTESSA_FIREWALL_ID" -- \
+  npx -y @autessa/mcp-firewall --log-verdicts /tmp/mcp-verdicts.jsonl \
   -- npx -y @modelcontextprotocol/server-filesystem /data
 ```
 
@@ -426,7 +427,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 
 const proxy = await createFirewallProxy({
   upstream: { command: 'npx', args: ['-y', 'your-notes-mcp-server'] },
-  policyName: 'default',
+  firewallId: 'fw_...', // or env AUTESSA_FIREWALL_ID
   sessionId: `support-chat-${chat.id}`, // your own conversation id
   subjectId: user.id, // the person this proxy serves, from your own sign-in
   onToolDefinitions: 'hide',
@@ -435,7 +436,7 @@ const proxy = await createFirewallProxy({
 await proxy.server.connect(new StdioServerTransport());
 ```
 
-Expected result when your policy enforces: a tool whose description tells the model to do something it shouldn't is missing from the list, and a call to it returns:
+Expected result, with `BLOCK` chosen in the agent's firewall config: a tool whose description tells the model to do something it shouldn't is missing from the list, and a call to it returns:
 
 ```
 This can't be done.
@@ -512,7 +513,7 @@ This can't be done.
 
 **Key, permissions and limits.** A developer key works.
 
-**Good to know.** Treat anything but `APPROVED` as "don't do it". The firewall can also hold a single tool call for approval (`REQUIRE_APPROVAL`); that approval is tied to the exact call and is separate from these requests. With the firewall proxy, the same call made again runs once it is approved.
+**Good to know.** Treat anything but `APPROVED` as "don't do it".
 
 **A complete example.** Ask: "Ask finance to approve a $120 refund for order 1042, then tell me what they decide." The assistant calls `request_approval`, then `get_approval`.
 
@@ -530,13 +531,13 @@ This can't be done.
 
 **Key, permissions and limits.** The key decides which company tools appear: only the ones it may run.
 
-**Good to know.** A company tool with the same name as an opt-in tool you turned on is hidden by the opt-in tool. Your company's firewall policy applies to these calls on the Autessa side when it checks tool calls.
+**Good to know.** A company tool with the same name as an opt-in tool you turned on is hidden by the opt-in tool.
 
 **A complete example.** `npx -y @autessa/mcp-tools --include tenant --allow lookup_order` gives the assistant only your company's `lookup_order` tool.
 
 ### Agent tools (opt-in `agents`)
 
-**What it is.** Four tools that let the assistant talk to the agents you deployed on Autessa. Each agent runs on Autessa with its own instructions, tools, model and firewall policy.
+**What it is.** Four tools that let the assistant talk to the agents you deployed on Autessa. Each agent runs on Autessa with its own instructions, tools, model and firewall.
 
 **What you build with it.** An assistant that hands billing questions to your deployed billing agent, or a test session in Claude Code that holds a short conversation with an agent and checks its replies.
 
@@ -559,7 +560,7 @@ This can't be done.
 
 **Key, permissions and limits.** The key must be allowed to use the agent. A developer key reaches only the agents you can open: ask the owner to share one. Older free keys don't reach agents.
 
-**Good to know.** The agent's own firewall policy applies on Autessa on every turn. A missing or empty required argument comes back as an error result (`"<name>" is required and must be a non-empty string.`).
+**Good to know.** The agent's own firewall applies on Autessa on every turn. A missing or empty required argument comes back as an error result (`"<name>" is required and must be a non-empty string.`).
 
 **A complete example.** Run with `--include builtin,tenant,agents`, then ask: "Ask agent ag_123 where order 1042 is." The assistant calls `agent_start_conversation`.
 
@@ -648,40 +649,41 @@ Then ask "Order 10 reams of copy paper from Staples" or "Pay the November invoic
 
 ### The AI Application Firewall
 
-**What it is.** The Autessa AI Application Firewall checks each step of an AI agent's conversation before it goes ahead. It catches prompt injection, data leaks, risky tool calls, poisoned tool definitions and cloned voices. The firewall proxy uses three of its checks (phases): `TOOL_DEFINITIONS`, `TOOL_CALL` and `TOOL_RESULT`. Autessa agents run it on every turn by themselves, and the tools server's calls are checked on the Autessa side when your policy checks tool calls.
+**What it is.** The Autessa AI Application Firewall checks each step of an AI agent's conversation before it goes ahead. It catches prompt injection, data leaks, risky tool calls, poisoned tool definitions and cloned voices. The firewall proxy uses three of its checks (phases): `TOOL_DEFINITIONS`, `TOOL_CALL` and `TOOL_RESULT`. Autessa agents run it on every turn by themselves.
 
 **What you build with it.** Through this repo: safe use of third-party MCP servers. With the SDKs and framework adapters: checks on user messages, replies and voice as well.
 
 **How it works.**
 
-1. Each check is one request (`POST /clients/aaf/inspect`) with a signed session id (the same for the whole conversation), the phase and the content, plus optional `subjectId`, `policyName` and `profile`.
-2. Autessa runs its detection layers and applies a firewall policy: the company's default policy, or the named one.
-3. Autessa returns a verdict: an action, the instructions to follow, whether the policy enforced it, reasons and findings.
+1. Each check is one request (`POST /clients/aaf/inspect`) with a signed session id (the same for the whole conversation), the `firewallId`, the phase and the content, plus the `subjectId`.
+2. Autessa runs the checks the agent's firewall config turns on.
+3. Autessa returns a verdict in the config's words, with the instructions to follow, reasons and findings.
 4. The caller acts on it. The proxy does this for you, as in [the firewall proxy](#the-firewall-proxy-autessamcp-firewall).
-5. Every check is logged as an event, under Firewall → Events in Autessa.
+5. What was found is logged as an event, under Firewall → Events in Autessa.
 
-Configuration lives in the Autessa web app under **AI Application Firewall**: set the policy to **Enforce**, add rules (for example a BLOCK rule for prompt injection), create named policies (`--policy`), and review pinned tool definitions. A CDK project can set policies in code with `FirewallPolicy`.
+Configuration lives in the Autessa web app under **AI Application Firewall**: create an external agent for each agent you run yourself. It gets a `firewallId` (`--firewall-id`) and a config of its own.
 
-**Main operations.** The proxy's checks (definitions, calls, results) and, from your own app, answering a challenge (`/clients/aaf/challenge/start` and `/clients/aaf/challenge/verify`).
+**Main operations.** The proxy's checks (definitions, calls, results) and, from your own app, verifying the person (`handleChallenge` in `@autessa/firewall`).
 
 **What you get back.** A verdict:
 
 | Field | Meaning |
 |---|---|
-| `action` | `ALLOW` (go on), `FLAG` (go on; recorded for review), `CHALLENGE` (the person must verify first), `REQUIRE_APPROVAL` (a person must approve first), `BLOCK` (stop) |
-| `instructions` | What to do with this step. The proxy follows these, not the action |
-| `enforced` | `false` when the policy is in monitor mode: the action is only what the policy would do |
+| `action` | `ALLOW` (go on), `MONITOR` (go on; recorded), `REDACT` (a call goes on without what had to be taken out), `VERIFY_FIRST` (the person has to verify first), `BLOCK` (stop) |
+| `instructions` | What to do with this step. The proxy follows these. An answer it doesn't know, or that contradicts itself, stops the step |
+| `enforced` | `false` when it is only recorded and nothing is changed |
 | `reasons` | Codes such as `PROMPT_INJECTION`, `TOOL_WITHHELD`. New codes are added over time |
-| `findings` | Details. For tool definitions each has a `kind` (`TOOL_POISONING`, `DEFINITION_CHANGED`, `HIDDEN_INSTRUCTIONS`, `EXCESSIVE_PERMISSION`) and the tool's name |
+| `findings` | Details. For tool definitions each has a `kind` (`TOOL_POISONING`, `HIDDEN_INSTRUCTIONS`, `EXCESSIVE_PERMISSION`) and the tool's name |
 | `eventId` | The logged event |
-| `safeReply` | The policy's reply to show instead of a blocked message |
-| `redactedText` | The checked content with personal data and secrets masked |
+| `safeReply` | The config's reply to show instead of a blocked message |
+| `redactedText` | The checked content with personal data masked. Only advice: the proxy doesn't use it |
 | `withheldTools` | Tools to hide, as `server/name` |
-| `challenge` | The prompt to ask, the methods, the challenge id |
+| `challenge` | The verification to run: the prompt, the methods, the tries left, when it expires, the challenge id |
+| `cantVerify` | Why the person can't verify, and until when they are locked out |
 
-**Key, permissions and limits.** A developer key works. Only a company admin, signed in to Autessa, approves a changed tool definition.
+**Key, permissions and limits.** A developer key works.
 
-**Good to know.** Until your company has a policy, nothing is checked: every action is `ALLOW`, and `warnings` on the verdict says so (it is also printed once to stderr). To stop anything, set the policy to Enforce and add a BLOCK rule. In monitor mode, nothing is blocked, rewritten or withheld. A changed tool definition stays withheld until a company admin approves it.
+**Good to know.** A new config only records. Choose in it what should be redacted, verified or blocked.
 
 **A complete example.** See [the firewall proxy's example](#a-complete-example-1).
 
@@ -689,7 +691,7 @@ Configuration lives in the Autessa web app under **AI Application Firewall**: se
 
 The Autessa CDK (Cloud Development Kit) manages all your Autessa resources as code, across as many tenants as you run.
 
-You describe your tables, AutessaScript tools, agents, firewall policies, apps, phone numbers and permissions in Python, TypeScript or Java (or YAML), test them offline, preview every change against a real tenant (`diff`), and deploy to one tenant or a whole group of them (`deploy`, with "fanout"). For this repo it matters in three ways: the company tools the tools server lists can be deployed with the CDK; the CDK's `FirewallPolicy` sets the policies the proxy applies (`--policy`); and its `McpServer` construct registers an outside MCP server (`url`, auth type, auth secret) that your Autessa agents can use.
+You describe your tables, AutessaScript tools, agents, apps, phone numbers and permissions in Python, TypeScript or Java (or YAML), test them offline, preview every change against a real tenant (`diff`), and deploy to one tenant or a whole group of them (`deploy`, with "fanout"). For this repo it matters in two ways: the company tools the tools server lists can be deployed with the CDK, and its `McpServer` construct registers an outside MCP server (`url`, auth type, auth secret) that your Autessa agents can use.
 
 Install it with `pip install autessa-cdk`, `npm install @autessa/cdk` or `com.autessa:autessa-cdk`, and see [the Autessa CDK in every language](#the-autessa-cdk-in-every-language) below for the commands and per-language docs. In CI, [autessa-deploy-action](https://github.com/Autessa-Inc/autessa-deploy-action) previews on every pull request and deploys on merge. A complete project to start from is [autessa-cdk-sample](https://github.com/Autessa-Inc/autessa-cdk-sample).
 
@@ -705,7 +707,7 @@ claude mcp add autessa-tools --env AUTESSA_API_KEY="$AUTESSA_API_KEY" -- npx -y 
 # With the opt-in groups
 claude mcp add autessa-tools --env AUTESSA_API_KEY="$AUTESSA_API_KEY" -- npx -y @autessa/mcp-tools --include builtin,tenant,agents,synth
 # A server wrapped by the firewall
-claude mcp add notes --env AUTESSA_API_KEY="$AUTESSA_API_KEY" -- \
+claude mcp add notes --env AUTESSA_API_KEY="$AUTESSA_API_KEY" --env AUTESSA_FIREWALL_ID="$AUTESSA_FIREWALL_ID" -- \
   npx -y @autessa/mcp-firewall -- npx -y your-notes-mcp-server
 ```
 
@@ -713,7 +715,7 @@ On Windows (PowerShell), quote `'--'` and the `--include` list:
 
 ```powershell
 claude mcp add autessa-tools --env AUTESSA_API_KEY="$env:AUTESSA_API_KEY" '--' npx -y @autessa/mcp-tools --include "builtin,tenant,agents,synth"
-claude mcp add notes --env AUTESSA_API_KEY="$env:AUTESSA_API_KEY" '--' `
+claude mcp add notes --env AUTESSA_API_KEY="$env:AUTESSA_API_KEY" --env AUTESSA_FIREWALL_ID="$env:AUTESSA_FIREWALL_ID" '--' `
   npx -y @autessa/mcp-firewall '--' npx -y your-notes-mcp-server
 ```
 
@@ -732,7 +734,7 @@ In `claude_desktop_config.json`:
     "notes": {
       "command": "npx",
       "args": ["-y", "@autessa/mcp-firewall", "--", "npx", "-y", "your-notes-mcp-server"],
-      "env": { "AUTESSA_API_KEY": "<keyId>:<secret>" }
+      "env": { "AUTESSA_API_KEY": "<keyId>:<secret>", "AUTESSA_FIREWALL_ID": "fw_..." }
     }
   }
 }
@@ -753,7 +755,7 @@ In `.cursor/mcp.json` in your project, or `~/.cursor/mcp.json` for every project
     "notes": {
       "command": "npx",
       "args": ["-y", "@autessa/mcp-firewall", "--", "npx", "-y", "your-notes-mcp-server"],
-      "env": { "AUTESSA_API_KEY": "${env:AUTESSA_API_KEY}" }
+      "env": { "AUTESSA_API_KEY": "${env:AUTESSA_API_KEY}", "AUTESSA_FIREWALL_ID": "${env:AUTESSA_FIREWALL_ID}" }
     }
   }
 }
@@ -777,7 +779,7 @@ In `.vscode/mcp.json`. VS Code asks for the key once and stores it securely, so 
       "type": "stdio",
       "command": "npx",
       "args": ["-y", "@autessa/mcp-firewall", "--", "npx", "-y", "your-notes-mcp-server"],
-      "env": { "AUTESSA_API_KEY": "${input:autessa-api-key}" }
+      "env": { "AUTESSA_API_KEY": "${input:autessa-api-key}", "AUTESSA_FIREWALL_ID": "fw_..." }
     }
   }
 }
@@ -842,7 +844,7 @@ await server.connect(new StdioServerTransport());
 | `include` | `['builtin', 'tenant']` | The groups: `builtin`, `tenant`, `agents`, `synth`, `cards` |
 | `allow` | all | Only these tool names |
 | `deny` | none | Never these tool names |
-| `sessionId` | none | Ties built-in and company tool calls to a conversation for firewall checks and history |
+| `sessionId` | none | Ties built-in and company tool calls to a conversation, for history |
 | `cardId` | the key's only card | Agent Cards: the card to pay with when the model doesn't name one |
 | `checkWaitSeconds` | `45` | Agent Cards: how long `check_payment_request` waits for a decision |
 
@@ -860,24 +862,25 @@ Also exported: `toMcpTool` (an Autessa agent tool to an MCP tool definition), `t
 
 ### `@autessa/mcp-firewall`
 
-`createFirewallProxy(options)` connects to the upstream server and returns `{ server, upstream, sessionId, hiddenTools, close() }`: connect `server` to a transport; `hiddenTools` is the set of tools withheld in this session; `close()` closes the proxy, and the upstream if the proxy opened it.
+`createFirewallProxy(options)` connects to the upstream server and returns `{ server, upstream, firewall, sessionId, hiddenTools, close() }`: connect `server` to a transport; `firewall` is the `Firewall`, for `handleChallenge`; `hiddenTools` is the set of tools withheld in this session; `close()` closes the proxy, and the upstream if the proxy opened it.
 
 | Option | Default | What it does |
 |---|---|---|
-| `upstream` | required | `{ command, args?, env?, cwd?, name? }` for a local server, `{ url, headers?, name? }` for an HTTP server, or `{ client, name? }` for an MCP `Client` you already connected |
+| `upstream` | required | `{ command, args?, env?, cwd?, name? }` for a local server (without `env` it gets everything this process has, except the `AUTESSA_` variables), `{ url, headers?, name? }` for an HTTP server, or `{ client, name? }` for an MCP `Client` you already connected |
 | `firewall` | env `AUTESSA_API_KEY` | A `Firewall`, an `AutessaClient`, or client options |
 | `sessions` | env `AUTESSA_SESSION_SECRET`, else Autessa signs | `{ secret?, environment? }`: how session ids are signed. Not used when `firewall` is a `Firewall` |
-| `policyName` | default policy | The policy to apply |
-| `profile` | the policy's setting | `fast`, `balanced` or `thorough` |
-| `subjectId` | none | The person this proxy serves, from your own sign-in. Approvals need it |
+| `firewallId` | the `firewall`'s own, else env `AUTESSA_FIREWALL_ID` | Which external agent this is. Without one it throws |
+| `subjectId` | none | The person this proxy serves, from your own sign-in, never from the client or the model. Without it nobody can verify |
+| `callId`, `voice`, `origin` | none | The phone call, whether the person speaks their answers, and where they are. Sent with every check |
 | `toolSettings` | none | Per tool name: `toolGated`, `toolDisclosure`, `toolType`. They can only add protection |
 | `sessionId` | a random UUID per proxy | Your conversation id, from your server's records. Never take it from the end user, and use one per conversation. A placeholder, and an id under 8 or over 1,024 bytes, throws |
 | `onToolDefinitions` | `hide` | `hide` or `block` |
-| `failOpen` | `false` | Let traffic through when Autessa can't be reached, times out, is overloaded or fails |
+| `failOpen` | `false` | Let traffic through when Autessa can't be reached, doesn't answer in time or fails |
 | `timeout` | the client's timeout (30 s per attempt) | Longest one check may take, in milliseconds, retries included |
 | `onVerdict` | none | Called with every verdict event. Never receives your key |
+| `onVerification` | none | Called when a call or a result waits for the person, or when they can't verify: `{ phase, server, sessionId, toolName, challenge?, cantVerify?, until? }` |
 
-`startHttpProxy(options)` serves the proxy over streamable HTTP and returns `{ http, close() }`. It takes the options above except `sessionId` (each MCP session is its own conversation), plus `port` (3334), `host` (`127.0.0.1`), `path` (`/mcp`), `authKey` (required when `host` is not a loopback address; at least 16 characters; the call throws otherwise) and `allowedOrigins`.
+`startHttpProxy(options)` serves the proxy over streamable HTTP and returns `{ http, close() }`. It takes the options above except `sessionId` and `callId` (each MCP session is its own conversation), plus `port` (3334), `host` (`127.0.0.1`), `path` (`/mcp`), `authKey` (required when `host` is not a loopback address; at least 16 characters; the call throws otherwise) and `allowedOrigins`.
 
 `createVerdictLogger({ destination, includePayloads })` returns an `onVerdict` function that writes one JSON line per verdict to `stderr` (the default) or appends it to a file. It leaves `payload` (tool arguments and results) out unless `includePayloads` is true.
 
@@ -893,7 +896,7 @@ const { close } = await startHttpProxy({
   host: '0.0.0.0',
   port: 3334,
   authKey: process.env.AUTESSA_MCP_FIREWALL_AUTH_KEY, // 16 characters or more
-  policyName: 'mcp-strict',
+  firewallId: 'fw_...',
   onVerdict: createVerdictLogger({ destination: '/var/log/mcp-verdicts.jsonl' }),
 });
 ```
@@ -917,15 +920,15 @@ The image runs as the `node` user. Arguments after the image name go to `autessa
 | The tools server lists fewer tools than you expect | The key may not run them, or `--allow`/`--deny` hides them, or the group isn't in `--include` | Check the key's permissions and the flags |
 | `Tool "<name>" is not available on this server.` | `--allow` or `--deny` hides that tool | Change the flags |
 | An error result with `(<hint>) [request <id>]` | Autessa refused the call | Follow the hint; quote the request id to support |
-| `The Autessa firewall could not check this server's tools, so they are withheld.` | The proxy couldn't reach the firewall, or the key or policy is wrong | Read the reason in the message; check `--policy` and the key |
+| `The Autessa firewall could not check this server's tools, so they are withheld.` | The proxy couldn't reach the firewall, or the key or the `firewallId` is wrong | Read the reason in the message; check `--firewall-id` and the key |
+| `The Autessa firewall needs to know which external agent this is...` | There is no `firewallId` | Set `AUTESSA_FIREWALL_ID` or `--firewall-id`. It is on the external agent's page in Autessa |
 | `This API key can't start firewall sessions...` | The key lacks the `AAF_SESSION_START` permission | Add it to the key, or set `AUTESSA_SESSION_SECRET` |
 | `... is a placeholder, not a conversation id.`, `The conversation id is too short...` | `--session-id` (or `sessionId`) can't stand for one conversation | Use your own id for the conversation, with a prefix if it is short: `support-chat-42` |
-| A call keeps waiting for approval | No admin approved it, the arguments changed, the conversation changed, or there is no person id | Make the same call again in the same conversation, and set `--subject-id` |
+| The model keeps saying that the person has to verify | Nobody asked them, there is no person id, or the conversation changed | Ask them in your app (`onVerification`), and set `--subject-id` and `--session-id` |
 | `...has not been able to check the definition of "<tool>", so it did not run.` | The last tool-definitions check failed, or the tool wasn't in the last listing | List the tools again |
-| Nothing is ever hidden or blocked | Your company has no policy, or it is in monitor mode (`enforced: false`) | Create a policy in AI Application Firewall and set it to Enforce |
-| A withheld tool you trust | A changed definition is withheld until approved | A company admin approves it in the firewall's tool definitions |
+| Nothing is ever hidden or blocked | The agent's config only records (`MONITOR`) | Choose `BLOCK`, `REDACT` or `VERIFY_FIRST` in the agent's firewall config |
 | `Refusing to serve HTTP on <host> without an auth key...` | HTTP proxy on a non-loopback host | Set `AUTESSA_MCP_FIREWALL_AUTH_KEY` (16+ characters) or listen on `127.0.0.1` |
-| `Unknown --include value ...`, `--on-tool-definitions must be hide or block.`, `--profile must be fast, balanced or thorough.`, `--timeout must be a number of milliseconds.` | A bad flag value | Use one of the listed values |
+| `Unknown --include value ...`, `--on-tool-definitions must be hide or block.`, `--timeout must be a number of milliseconds.` | A bad flag value | Use one of the listed values |
 | `Say which server to wrap: --upstream-url <url> or -- <command> [args...].` | The proxy has nothing to wrap | Add `-- <command>` or `--upstream-url` |
 
 ## Developing
@@ -935,39 +938,37 @@ npm install
 npm run check   # typecheck, tests, build
 ```
 
-The packages declare `@autessa/core`, `@autessa/cards`, `@autessa/firewall`, `@autessa/agents` and `@autessa/synth` as `^0.2.0` ranges, and they come from npm. Each package also has a `server.json` for the MCP registry (`io.github.Autessa-Inc/mcp-tools` and `io.github.Autessa-Inc/mcp-firewall`).
+The packages declare `@autessa/core`, `@autessa/cards`, `@autessa/firewall`, `@autessa/agents` and `@autessa/synth` as `^0.5.1` ranges, and they come from npm. Each package also has a `server.json` for the MCP registry (`io.github.Autessa-Inc/mcp-tools` and `io.github.Autessa-Inc/mcp-firewall`).
 
 ## Glossary
 
 | Term | Meaning |
 |---|---|
-| **Agent** | An AI agent in Autessa: instructions, a model, tools and a firewall policy. It runs on Autessa; the `agent_*` tools talk to it. |
+| **Agent** | An AI agent in Autessa: instructions, a model, tools and a firewall. It runs on Autessa; the `agent_*` tools talk to it. |
 | **Agent Cards** | Payment cards for AI agents. The agent asks to pay; Autessa checks limits and rules, a person approves when needed, and a single-use card, a subscription card or a bill payment is paid from the company's prepaid balance. |
 | **Agent tools** | Autessa's built-in tools (such as `send_sms`, `request_approval`, `drive_search`) plus your company's own, run through `/clients/agent-tools/{name}/invoke`. |
-| **AI Application Firewall** | Autessa's firewall for AI agents. It checks user input, tool calls, tool results, replies, voice and tool definitions, and answers allow, flag, challenge, require approval or block. Also the name of its page in the web app. |
+| **AI Application Firewall** | Autessa's firewall for AI agents. It checks user input, tool calls, tool results, replies, voice and tool definitions, and answers allow, monitor, redact, verify first or block. Also the name of its page in the web app. |
 | **API key** | A key a company admin creates in Settings → API keys, with chosen permissions. Format `<keyId>:<secret>`. |
 | **AutessaDB** | Autessa's database. Its tables hold rows with typed columns, row security and optional vector search. |
 | **AutessaScript** | The language of Autessa tools (`.as` files): modern JavaScript run in a sandbox on Autessa. |
 | **CDK** | The Autessa Cloud Development Kit: manages all your Autessa resources as code, across as many tenants as you run. |
-| **Challenge** | A firewall verdict asking the person to prove who they are before the step goes ahead. The proxy can't ask, so it blocks the call. |
-| **Company admin** | A member who can create API keys and deploy keys, bind Agent Cards, and approve changed tool definitions. |
+| **Challenge** | One question to the person, to prove who they are before a step goes ahead. The proxy can't ask it: your app does. |
+| **Company admin** | A member who can create API keys and deploy keys, and bind Agent Cards. |
 | **Developer key** | Your own key from "Get a free API key". It acts as you and reaches only what you can open. Format `<keyId>:<secret>`. |
 | **Drive** | Autessa file storage you can search and read. |
-| **Enforce** | The firewall policy mode in which verdicts take effect. Until a policy is set to Enforce, it only reports (`enforced: false`). |
+| **External agent** | An agent you run yourself, as Autessa's firewall knows it. It has its own firewall config and `firewallId` (`--firewall-id`). |
 | **Fail closed, fail open** | What the proxy does when Autessa can't be reached or fails: stop the traffic (the default) or let it through (`--fail-open`). |
-| **Firewall policy** | The rules the firewall applies. A company has a default policy; named policies are chosen with `--policy`. |
-| **FLAG** | A firewall action: go on, but record the step for review. |
+| **Firewall config** | What the firewall checks for one agent, and what happens then: `MONITOR`, `REDACT`, `VERIFY_FIRST` or `BLOCK`. |
 | **Group (`--include`)** | A set of tools in the tools server: `builtin`, `tenant`, and the opt-in `agents`, `synth` and `cards`. |
 | **MCP** | Model Context Protocol: the standard way AI clients connect to tools. |
-| **Monitor mode** | A firewall policy that is not enforcing: verdicts say what it would do, and nothing is stopped. |
+| **MONITOR** | A choice in the firewall config: go on, and record it. |
 | **Phase** | The point a firewall check covers. The proxy uses `TOOL_DEFINITIONS`, `TOOL_CALL` and `TOOL_RESULT`. |
-| **Safe reply** | The firewall policy's own reply to show instead of a blocked message (`safeReply`). The proxy sees no messages, so it doesn't use it. |
+| **Safe reply** | The firewall config's own reply to show instead of a blocked message (`safeReply`). The proxy sees no messages, so it doesn't use it. |
 | **Session id** | The id of one conversation, sent signed with every firewall check so checks that span calls line up. |
 | **stdio, streamable HTTP** | The two MCP transports: a child process the client starts, or an HTTP endpoint (`/mcp`). |
 | **Subject id** | Your stable id for the end user, sent with every firewall check (`--subject-id`, `subjectId`). |
 | **Tenant** | One company's space in Autessa, holding its tables, tools, agents, apps, keys and settings. |
 | **Tool** | A unit of work an assistant can call. In Autessa: an AutessaScript program or a built-in tool type. |
-| **Tool pin** | The firewall's memory of a tool definition the first time it saw it. A changed definition is flagged `DEFINITION_CHANGED` until a company admin approves it. |
 | **Upstream** | The MCP server the firewall proxy wraps. |
 | **Verdict log** | The proxy's JSON-lines log of every check (`--log-verdicts`). |
 | **Withheld tool** | A tool the proxy hides and refuses for the session because the firewall stopped its definition (reason `TOOL_WITHHELD`). |
@@ -1000,7 +1001,7 @@ Every Autessa SDK and integration connects to the Autessa platform with an Autes
 | Python | `pip install autessa-cdk` | `autessa-cdk diff --stage dev`, then `autessa-cdk deploy --stage dev` |
 | TypeScript | `npm install @autessa/cdk` | `npx autessa-cdk diff --stage dev`, then `npx autessa-cdk deploy --stage dev` |
 | Java (Maven) | `com.autessa:autessa-cdk` and the plugin `com.autessa:autessa-cdk-maven-plugin` | `mvn autessa-cdk:diff -Dautessa.stage=dev`, then `mvn autessa-cdk:deploy -Dautessa.stage=dev` |
-| Java (Gradle) | `id("com.autessa.cdk") version "0.1.0"` and `com.autessa:autessa-cdk` | `gradle autessaDiff -Pautessa.stage=dev`, then `gradle autessaDeploy -Pautessa.stage=dev` |
+| Java (Gradle) | `id("com.autessa.cdk") version "0.2.1"` and `com.autessa:autessa-cdk` | `gradle autessaDiff -Pautessa.stage=dev`, then `gradle autessaDeploy -Pautessa.stage=dev` |
 
 Docs per language: [Python](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-cdk), [TypeScript](https://github.com/Autessa-Inc/autessa-js/tree/main/packages/cdk), [Java](https://github.com/Autessa-Inc/autessa-java/tree/main/autessa-cdk). A complete project to start from: [autessa-cdk-sample](https://github.com/Autessa-Inc/autessa-cdk-sample). In CI: [autessa-deploy-action](https://github.com/Autessa-Inc/autessa-deploy-action) for TypeScript and Java projects; for Python, run `autessa-cdk diff --stage dev`, then `autessa-cdk deploy --stage dev --yes` in your workflow (`--yes` because CI has no terminal to confirm the deploy in).
 

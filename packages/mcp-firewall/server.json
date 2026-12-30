@@ -3,7 +3,7 @@
   "name": "io.github.Autessa-Inc/mcp-firewall",
   "title": "Autessa MCP Firewall",
   "description": "Proxy that wraps any MCP server and checks tool definitions, calls and results with Autessa.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "websiteUrl": "https://docs.autessa.com",
   "repository": {
     "url": "https://github.com/Autessa-Inc/autessa-mcp",
@@ -15,7 +15,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@autessa/mcp-firewall",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "packageArguments": [
@@ -38,6 +38,12 @@
           "description": "Your Autessa API key, used to run the firewall checks.",
           "isRequired": true,
           "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "AUTESSA_FIREWALL_ID",
+          "description": "Which external agent this is. Its firewall config in Autessa decides. The ID is on the agent's page.",
+          "isRequired": true,
           "format": "string"
         }
       ]

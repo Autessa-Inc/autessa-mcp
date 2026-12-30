@@ -47,7 +47,7 @@ describe('createAgentToolsServer', () => {
     expect(tools[1]!.inputSchema.type).toBe('object');
     expect(mock.calls[0]!.url.searchParams.get('include')).toBe('builtin,tenant');
     expect(mock.calls[0]!.headers['authorization']).toBe(TEST_KEY);
-    expect(mock.calls[0]!.headers['user-agent']).toBe('autessa-js/0.2.0 (mcp-tools)');
+    expect(mock.calls[0]!.headers['user-agent']).toMatch(/^autessa-js\/[\d.]+ \(mcp-tools\)$/);
   });
 
   it('calls a tool and returns text plus structured content', async () => {
@@ -60,6 +60,12 @@ describe('createAgentToolsServer', () => {
     expect(JSON.parse((res.content as any)[0].text)).toEqual({ messageId: 'sms_1', status: 'queued' });
     const invoke = mock.calls.find((c) => c.method === 'POST')!;
     expect(invoke.body).toEqual({ input: { to: '+15555550123', body: 'Hi' }, sessionId: 'conv-1' });
+  });
+
+  it('a stopped call is an error result, whatever else the answer says', async () => {
+    const mock = mockFetch(() => ({ json: { output: { error: 'They have to verify first.' }, isError: false, stopped: { action: 'VERIFY_FIRST', phase: 'TOOL_CALL' } } }));
+    const client = await connect(createAgentToolsServer({ client: { apiKey: TEST_KEY, fetch: mock.fetch } }));
+    expect(await client.callTool({ name: 'send_sms', arguments: {} })).toMatchObject({ isError: true });
   });
 
   it('maps isError and API errors to MCP error results', async () => {
