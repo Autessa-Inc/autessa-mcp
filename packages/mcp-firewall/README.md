@@ -44,7 +44,7 @@ npm install -g @autessa/mcp-firewall
 
 Or skip the install: wherever this page says `npx -y @autessa/mcp-firewall`, `npx` fetches it on first run.
 
-**2. Set your key** (an Autessa API key allowed to use the firewall, with the `AAF_SESSION_START` permission unless you set `AUTESSA_SESSION_SECRET`):
+**2. Set your key** (an Autessa API key allowed to use the firewall, with the `AAF_INSPECT` permission, and `AAF_SESSION_START` too unless you set `AUTESSA_SESSION_SECRET`):
 
 ```bash
 export AUTESSA_API_KEY="<keyId>:<secret>"
